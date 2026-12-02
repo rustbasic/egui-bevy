@@ -10,10 +10,10 @@ A small integration between egui and Bevy.
 
 ## Dependencies
 
-- [egui](https://github.com/emilk/egui) ^0.37.0
-- [Bevy](https://github.com/bevyengine/bevy) ^0.20.0
-
-These are the versions currently used by this library.
+| egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
+| --- | --- | --- |
+| 0.4.0 | 0.38.0 | ^0.20.0 or later |
+| 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
 ## Motivation
 
