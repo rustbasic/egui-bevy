@@ -1,7 +1,7 @@
 use bevy::{camera::visibility::RenderLayers, prelude::*};
-use egui_bevy::{render_plugin_with_backend, EguiBevyPlugin, RenderBackend};
 #[cfg(not(target_arch = "wasm32"))]
 use egui_bevy::EguiViewport;
+use egui_bevy::{EguiBevyPlugin, RenderBackend, render_plugin_with_backend};
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
@@ -20,23 +20,28 @@ fn main() {
 fn run_app() {
     let mapped = mapped_viewport();
     let automatic = automatic_viewport();
-    let plugin = EguiBevyPlugin::new(move |ctx| show_ui(ctx, mapped, automatic))
+    let embedded = embedded_viewport();
+    let plugin = EguiBevyPlugin::new(move |ctx| show_ui(ctx, mapped, automatic, embedded))
         .with_shared_viewports();
 
     App::new()
-        .add_plugins(DefaultPlugins.set(render_plugin_with_backend(RenderBackend::Default)).set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "egui-bevy multi-viewport root".into(),
-                #[cfg(target_arch = "wasm32")]
-                canvas: Some("#bevy-canvas".into()),
-                #[cfg(target_arch = "wasm32")]
-                fit_canvas_to_parent: true,
-                #[cfg(target_arch = "wasm32")]
-                prevent_default_event_handling: false,
-                ..default()
-            }),
-            ..default()
-        }))
+        .add_plugins(
+            DefaultPlugins
+                .set(render_plugin_with_backend(RenderBackend::Default))
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "egui-bevy multi-viewport root".into(),
+                        #[cfg(target_arch = "wasm32")]
+                        canvas: Some("#bevy-canvas".into()),
+                        #[cfg(target_arch = "wasm32")]
+                        fit_canvas_to_parent: true,
+                        #[cfg(target_arch = "wasm32")]
+                        prevent_default_event_handling: false,
+                        ..default()
+                    }),
+                    ..default()
+                }),
+        )
         .add_plugins(plugin)
         .add_systems(Startup, setup)
         .run();
@@ -80,7 +85,12 @@ fn show_preview_contents(ui: &mut egui::Ui, id: egui::Id) {
     );
 }
 
-fn show_ui(ctx: &egui::Context, mapped: egui::ViewportId, automatic: egui::ViewportId) {
+fn show_ui(
+    ctx: &egui::Context,
+    mapped: egui::ViewportId,
+    automatic: egui::ViewportId,
+    embedded: egui::ViewportId,
+) {
     show_viewport_window(
         ctx,
         "Primary viewport",
@@ -114,6 +124,51 @@ fn show_ui(ctx: &egui::Context, mapped: egui::ViewportId, automatic: egui::Viewp
             } else {
                 egui::Window::new("Automatic Preview UI").show(ui.ctx(), |ui| {
                     show_preview_contents(ui, id);
+                });
+            }
+        },
+    );
+
+    ctx.show_viewport_deferred(
+        embedded,
+        egui::ViewportBuilder::default().with_title("Window from_viewport() demo"),
+        move |ui, class| {
+            if class == egui::ViewportClass::EmbeddedWindow {
+                // The fallback already wraps this viewport in a Window, so the demo needs a distinct ID for its nested Window.
+                let inner_viewport = egui::ViewportId::from_hash_of("embedded-window-demo-inner");
+                let open_id = egui::Id::from(inner_viewport).with("window_open");
+                let contents_id = egui::Id::from(inner_viewport).with("window_contents");
+                let mut open = ui.ctx().data_mut(|data| {
+                    (*data.get_persisted_mut_or_default::<Option<bool>>(open_id)).unwrap_or(true)
+                });
+                egui::Window::from_viewport(
+                    inner_viewport,
+                    egui::ViewportBuilder::default().with_title("Window from_viewport()"),
+                )
+                .open(&mut open)
+                .show(ui.ctx(), |ui| {
+                    ui.label("This egui Window follows the embedded viewport.");
+                    show_viewport_contents(
+                        ui,
+                        contents_id,
+                        "Close this inner window; the embedded viewport remains open.",
+                        "Enter notes...",
+                    );
+                });
+                if !open && ui.button("Reopen window").clicked() {
+                    open = true;
+                }
+                ui.ctx().data_mut(|data| data.insert_persisted(open_id, Some(open)));
+            } else {
+                let contents_id = egui::Id::from(embedded).with("window_contents");
+                egui::Window::new("Window from_viewport() demo").show(ui.ctx(), |ui| {
+                    ui.label("The from_viewport() demo uses this native viewport path.");
+                    show_viewport_contents(
+                        ui,
+                        contents_id,
+                        "This viewport uses the existing native-window path.",
+                        "Enter notes...",
+                    );
                 });
             }
         },
@@ -182,4 +237,8 @@ fn mapped_viewport() -> egui::ViewportId {
 
 fn automatic_viewport() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("automatic-preview")
+}
+
+fn embedded_viewport() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("embedded-window-demo")
 }
