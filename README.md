@@ -10,7 +10,7 @@ A small integration between egui and Bevy.
 
 ## Showcase
 
-[IQPush](https://rustbasic.github.io/iqpush/) is a Sokoban-style game built with egui-bevy. [Play the live demo](https://rustbasic.github.io/iqpush/).
+[IQPush](https://rustbasic.github.io/iqpush/) is a Sokoban-style game built with egui-bevy. [Play the live demo](https://rustbasic.github.io/iqpush/) | [GitHub project](https://github.com/rustbasic/iqpush).
 
 ## Dependencies
 
