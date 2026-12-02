@@ -8,6 +8,10 @@ A small integration between egui and Bevy.
 
 ![Screenshot of the Windows 3D overlay example](egui-bevy-v022.png)
 
+## Showcase
+
+[IQPush](https://rustbasic.github.io/iqpush/) is a Sokoban-style game built with egui-bevy. [Play the live demo](https://rustbasic.github.io/iqpush/).
+
 ## Dependencies
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
@@ -69,3 +73,5 @@ The primary window is the root viewport. Existing secondary Bevy windows are ass
 ## Development
 
 This project is developed with the assistance of AI.
+
+Contributions are welcome! Feel free to open an issue or submit a pull request.
