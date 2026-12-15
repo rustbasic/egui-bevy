@@ -123,7 +123,9 @@ type UiCallback = dyn Fn(&egui::Context) + Send + Sync + 'static;
 pub struct EguiBevyPlugin {
     ui: Arc<UiCallback>,
     shared_viewports: bool,
-    pointer_input_capture: bool,
+    pointer_button_input_blocking: bool,
+    scroll_input_blocking: bool,
+    touch_input_blocking: bool,
 }
 
 impl EguiBevyPlugin {
@@ -132,7 +134,9 @@ impl EguiBevyPlugin {
         Self {
             ui: Arc::new(ui),
             shared_viewports: false,
-            pointer_input_capture: true,
+            pointer_button_input_blocking: true,
+            scroll_input_blocking: true,
+            touch_input_blocking: true,
         }
     }
 
@@ -145,14 +149,41 @@ impl EguiBevyPlugin {
         self
     }
 
-    /// Captures Bevy's `ButtonInput<MouseButton>` while egui is using the pointer.
+    /// Blocks Bevy pointer button state while egui is using the pointer.
     ///
-    /// This clears button state within [`EguiBevySet::RunUi`]; it does not filter raw mouse
-    /// messages. Game systems that need the captured state must run after `RunUi`.
-    pub fn with_pointer_input_capture(mut self, enabled: bool) -> Self {
-        self.pointer_input_capture = enabled;
+    /// This clears `ButtonInput<MouseButton>` within [`EguiBevySet::RunUi`]; it does not filter
+    /// raw mouse button messages. Game systems that need the cleared state must run after `RunUi`.
+    pub fn with_pointer_button_input_blocking(mut self, enabled: bool) -> Self {
+        self.pointer_button_input_blocking = enabled;
         self
     }
+
+    /// Blocks Bevy scroll input while the pointer is over egui.
+    ///
+    /// Bevy's accumulated scroll is reset after `InputSystems` in `PreUpdate`, before the fixed loop.
+    /// The `MouseWheel` queue is cleared after egui reads it in [`EguiBevySet::RunUi`]. The pointer
+    /// test uses the most recently processed egui frame, so the first frame entering an area may pass through.
+    pub fn with_scroll_input_blocking(mut self, enabled: bool) -> Self {
+        self.scroll_input_blocking = enabled;
+        self
+    }
+
+    /// Blocks Bevy touch input while the pointer is over egui.
+    ///
+    /// Bevy's `Touches` state is reset after `InputSystems` in `PreUpdate`; the `TouchInput` queue
+    /// is cleared after egui reads it in [`EguiBevySet::RunUi`]. The pointer test uses the most
+    /// recently processed egui frame.
+    pub fn with_touch_input_blocking(mut self, enabled: bool) -> Self {
+        self.touch_input_blocking = enabled;
+        self
+    }
+}
+
+#[derive(Resource)]
+struct InputBlockingSettings {
+    pointer_button: bool,
+    scroll: bool,
+    touch: bool,
 }
 
 /// Associates an existing Bevy window with an egui deferred child viewport.
@@ -290,6 +321,11 @@ impl Plugin for EguiBevyPlugin {
         app.init_resource::<Clipboard>()
             .insert_resource(EguiPointerState::default())
             .insert_resource(EguiWindowPointerStates::default())
+            .insert_resource(InputBlockingSettings {
+                pointer_button: self.pointer_button_input_blocking,
+                scroll: self.scroll_input_blocking,
+                touch: self.touch_input_blocking,
+            })
             .insert_resource(UiStates {
                 callback: Some(self.ui.clone()),
                 shared_viewports: self.shared_viewports,
@@ -305,25 +341,16 @@ impl Plugin for EguiBevyPlugin {
             .add_plugins(ExtractResourcePlugin::<RenderStates>::default())
             .add_systems(Update, ui::cleanup_auto_viewport_cameras);
 
-        if self.pointer_input_capture {
-            app.add_systems(
-                Update,
-                (
-                    input::collect_input,
-                    ui::run_ui,
-                    input::capture_mouse_button_input,
-                )
-                    .chain()
-                    .in_set(EguiBevySet::RunUi),
-            );
-        } else {
-            app.add_systems(
-                Update,
-                (input::collect_input, ui::run_ui)
-                    .chain()
-                    .in_set(EguiBevySet::RunUi),
-            );
-        }
+        app.add_systems(
+            Update,
+            (input::collect_input, ui::run_ui, input::block_pointer_input)
+                .chain()
+                .in_set(EguiBevySet::RunUi),
+        );
+        app.add_systems(
+            PreUpdate,
+            input::block_pre_update_input.after(bevy::input::InputSystems),
+        );
 
         let render_app = app
             .get_sub_app_mut(RenderApp)

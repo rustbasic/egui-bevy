@@ -6,11 +6,14 @@ use super::{
 };
 use bevy::{
     clipboard::Clipboard,
+    ecs::message::Messages,
     input::{
         ButtonState,
         keyboard::{Key as BevyKey, KeyCode as BevyKeyCode, KeyboardInput},
-        mouse::{MouseButton, MouseButtonInput, MouseScrollUnit, MouseWheel},
-        touch::{ForceTouch, TouchInput, TouchPhase as BevyTouchPhase},
+        mouse::{
+            AccumulatedMouseScroll, MouseButton, MouseButtonInput, MouseScrollUnit, MouseWheel,
+        },
+        touch::{ForceTouch, TouchInput, TouchPhase as BevyTouchPhase, Touches},
     },
     prelude::*,
     window::{CursorLeft, CursorMoved, Ime, PrimaryWindow, Window},
@@ -20,16 +23,51 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicBool},
 };
 
-pub(super) fn capture_mouse_button_input(
+pub(super) fn block_pointer_input(
+    settings: Res<super::InputBlockingSettings>,
     pointer_states: Res<EguiWindowPointerStates>,
-    mut mouse_buttons: ResMut<ButtonInput<bevy::input::mouse::MouseButton>>,
+    mut mouse_buttons: ResMut<ButtonInput<MouseButton>>,
+    mut scroll_messages: ResMut<Messages<MouseWheel>>,
+    mut touch_messages: ResMut<Messages<TouchInput>>,
 ) {
-    if pointer_states
+    let pointer_is_used = pointer_states
         .0
         .values()
-        .any(|state| state.is_using_pointer)
-    {
+        .any(|state| state.is_using_pointer);
+    let pointer_is_over_egui = pointer_states
+        .0
+        .values()
+        .any(|state| state.pointer_over_egui);
+
+    if settings.pointer_button && pointer_is_used {
         mouse_buttons.reset_all();
+    }
+    if settings.scroll && pointer_is_over_egui {
+        scroll_messages.clear();
+    }
+    if settings.touch && pointer_is_over_egui {
+        touch_messages.clear();
+    }
+}
+
+pub(super) fn block_pre_update_input(
+    settings: Res<super::InputBlockingSettings>,
+    pointer_states: Res<EguiWindowPointerStates>,
+    mut accumulated_scroll: ResMut<AccumulatedMouseScroll>,
+    mut touches: ResMut<Touches>,
+) {
+    let pointer_is_over_egui = pointer_states
+        .0
+        .values()
+        .any(|state| state.pointer_over_egui);
+
+    if settings.scroll && pointer_is_over_egui {
+        // Run after Bevy input accumulation but before the fixed loop reads this frame's scroll.
+        *accumulated_scroll = AccumulatedMouseScroll::default();
+    }
+    if settings.touch && pointer_is_over_egui {
+        // Bevy updates Touches in InputSystems; egui still reads the preserved TouchInput messages in Update.
+        touches.reset_all();
     }
 }
 
@@ -316,7 +354,7 @@ pub(super) fn collect_input(
         };
         ui.events.push(egui::Event::MouseWheel {
             unit,
-            delta: egui::vec2(event.x, -event.y),
+            delta: egui::vec2(event.x, event.y),
             phase,
             source: egui::MouseWheelSource::Unknown,
             modifiers,
