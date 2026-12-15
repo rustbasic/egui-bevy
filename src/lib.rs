@@ -123,6 +123,7 @@ type UiCallback = dyn Fn(&egui::Context) + Send + Sync + 'static;
 pub struct EguiBevyPlugin {
     ui: Arc<UiCallback>,
     shared_viewports: bool,
+    pointer_input_capture: bool,
 }
 
 impl EguiBevyPlugin {
@@ -131,6 +132,7 @@ impl EguiBevyPlugin {
         Self {
             ui: Arc::new(ui),
             shared_viewports: false,
+            pointer_input_capture: true,
         }
     }
 
@@ -140,6 +142,15 @@ impl EguiBevyPlugin {
     /// unmapped deferred viewports get their own Bevy window and camera. WASM viewports remain embedded.
     pub fn with_shared_viewports(mut self) -> Self {
         self.shared_viewports = true;
+        self
+    }
+
+    /// Captures Bevy's `ButtonInput<MouseButton>` while egui is using the pointer.
+    ///
+    /// This clears button state within [`EguiBevySet::RunUi`]; it does not filter raw mouse
+    /// messages. Game systems that need the captured state must run after `RunUi`.
+    pub fn with_pointer_input_capture(mut self, enabled: bool) -> Self {
+        self.pointer_input_capture = enabled;
         self
     }
 }
@@ -292,13 +303,27 @@ impl Plugin for EguiBevyPlugin {
             })
             .insert_resource(RenderStates::default())
             .add_plugins(ExtractResourcePlugin::<RenderStates>::default())
-            .add_systems(Update, ui::cleanup_auto_viewport_cameras)
-            .add_systems(
+            .add_systems(Update, ui::cleanup_auto_viewport_cameras);
+
+        if self.pointer_input_capture {
+            app.add_systems(
+                Update,
+                (
+                    input::collect_input,
+                    ui::run_ui,
+                    input::capture_mouse_button_input,
+                )
+                    .chain()
+                    .in_set(EguiBevySet::RunUi),
+            );
+        } else {
+            app.add_systems(
                 Update,
                 (input::collect_input, ui::run_ui)
                     .chain()
                     .in_set(EguiBevySet::RunUi),
             );
+        }
 
         let render_app = app
             .get_sub_app_mut(RenderApp)
