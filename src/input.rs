@@ -20,6 +20,19 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicBool},
 };
 
+pub(super) fn capture_mouse_button_input(
+    pointer_states: Res<EguiWindowPointerStates>,
+    mut mouse_buttons: ResMut<ButtonInput<bevy::input::mouse::MouseButton>>,
+) {
+    if pointer_states
+        .0
+        .values()
+        .any(|state| state.is_using_pointer)
+    {
+        mouse_buttons.reset_all();
+    }
+}
+
 pub(super) fn collect_input(
     mut states: ResMut<UiStates>,
     mut render_states: ResMut<RenderStates>,
