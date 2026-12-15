@@ -16,7 +16,7 @@ A small integration between egui and Bevy.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.4.1 | 0.38.0 | ^0.20.0 or later |
+| 0.4.2 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
 ## Motivation
@@ -39,7 +39,7 @@ app.add_plugins(EguiBevyPlugin::new(|ctx| {
 
 By default, each Bevy window gets an independent egui context and UI frame. The callback runs on Bevy's main thread. The plugin forwards window-specific pointer, keyboard, DPI, and IME input, as well as clipboard copy, cut, and paste, then composites egui over the window's Core2d or Core3d view. Shared egui state across windows is also available through shared deferred viewports, described below. Each Bevy window supports one egui overlay; multiple camera views in one window are not supported. On WebAssembly, browser DOM text input is connected to the primary window only. The integration has been tested on Windows and WebAssembly; other platforms have not yet been tested.
 
-Pointer capture is enabled by default. While any egui window is using the pointer, the plugin clears Bevy's `ButtonInput<MouseButton>` at the end of `EguiBevySet::RunUi`. Use `.with_pointer_input_capture(false)` to disable this behavior. This does not filter raw mouse messages; game systems reading `ButtonInput<MouseButton>` must run after `EguiBevySet::RunUi` to observe the cleared state.
+Pointer button, scroll, and touch blocking are enabled by default and can be controlled independently with `.with_pointer_button_input_blocking(false)`, `.with_scroll_input_blocking(false)`, and `.with_touch_input_blocking(false)`. While egui is using the pointer, the plugin clears Bevy's `ButtonInput<MouseButton>` in `EguiBevySet::RunUi`; button blocking does not filter raw mouse messages. When the pointer is over egui, scroll blocking resets `AccumulatedMouseScroll` after Bevy's `InputSystems` in `PreUpdate`, before the fixed main loop, and clears the `MouseWheel` queue after egui reads it. Touch blocking resets Bevy's `Touches` state after `InputSystems` and clears the `TouchInput` queue after egui reads it. The pointer-over test uses the most recently processed egui frame, so input may pass through on the first frame entering an egui area. Clearing message queues affects every Bevy reader of that message type; readers that run before `EguiBevySet::RunUi` may already have consumed the messages.
 
 ### Shared egui viewports
 
