@@ -57,7 +57,7 @@ fn finish_output(
     entity: Entity,
     output: egui::FullOutput,
     pixels_per_point: f32,
-    context: &egui::Context,
+    pointer: EguiPointerState,
     render_states: &RenderStates,
     pointer_states: &mut EguiWindowPointerStates,
     primary_pointer: &mut EguiPointerState,
@@ -70,10 +70,6 @@ fn finish_output(
         web_input::update_focus(output.platform_output.ime.is_some());
     }
 
-    let pointer = EguiPointerState {
-        pointer_over_egui: context.is_pointer_over_egui(),
-        is_using_pointer: context.egui_is_using_pointer(),
-    };
     pointer_states.0.insert(entity, pointer);
     if Some(entity) == primary {
         *primary_pointer = pointer;
@@ -148,6 +144,10 @@ pub(super) fn run_ui(
             );
             let input = make_raw_input(ui, viewports);
             let output = ui.context.run_ui(input, |ctx| (ui.ui)(ctx));
+            let pointer = EguiPointerState {
+                pointer_over_egui: ui.context.is_pointer_over_egui(),
+                is_using_pointer: ui.context.egui_is_using_pointer(),
+            };
             update_texture_snapshot(
                 texture_snapshots.entry(*entity).or_default(),
                 &output.textures_delta,
@@ -156,7 +156,7 @@ pub(super) fn run_ui(
                 *entity,
                 output,
                 ui.pixels_per_point,
-                &ui.context,
+                pointer,
                 &render_states,
                 &mut pointer_states,
                 &mut primary_pointer,
@@ -230,13 +230,15 @@ pub(super) fn run_ui(
             .expect("root window exists");
         make_raw_input(ui, viewports)
     };
-    let mut outputs = vec![(
-        primary,
-        context.run_ui(root_input, |ctx| {
-            let callback = states.callback.as_ref().expect("UI callback exists");
-            callback(ctx);
-        }),
-    )];
+    let root_output = context.run_ui(root_input, |ctx| {
+        let callback = states.callback.as_ref().expect("UI callback exists");
+        callback(ctx);
+    });
+    let root_pointer = EguiPointerState {
+        pointer_over_egui: context.is_pointer_over_egui(),
+        is_using_pointer: context.egui_is_using_pointer(),
+    };
+    let mut outputs = vec![(primary, root_output, root_pointer)];
     #[cfg(not(target_arch = "wasm32"))]
     {
         // Keep closed viewports suppressed while requested; dropping the request permits reopening.
@@ -297,6 +299,7 @@ pub(super) fn run_ui(
                 RenderLayers::none(),
                 RenderTarget::Window(WindowRef::Entity(window_entity)),
                 AutoViewportCamera(window_entity),
+                EguiViewport(viewport_id),
             ));
             states.auto_viewports.insert(viewport_id, window_entity);
         }
@@ -312,7 +315,11 @@ pub(super) fn run_ui(
             .get(&ui.viewport_id)
             .and_then(|viewport| viewport.viewport_ui_cb.clone())
         else {
-            outputs.push((*entity, egui::FullOutput::default()));
+            outputs.push((
+                *entity,
+                egui::FullOutput::default(),
+                EguiPointerState::default(),
+            ));
             continue;
         };
         let mut child_viewports = egui::ViewportIdMap::default();
@@ -325,18 +332,26 @@ pub(super) fn run_ui(
             },
         );
         let input = make_raw_input(ui, child_viewports);
-        let output = context.run_ui(input, |ui| callback(ui));
-        outputs.push((*entity, output));
+        let mut pointer = EguiPointerState::default();
+        let output = context.run_ui(input, |ui| {
+            callback(ui);
+            // Capture while this viewport is active; run_ui restores the parent viewport afterward.
+            pointer = EguiPointerState {
+                pointer_over_egui: context.is_pointer_over_egui(),
+                is_using_pointer: context.egui_is_using_pointer(),
+            };
+        });
+        outputs.push((*entity, output, pointer));
     }
 
     // egui viewports share a texture namespace, so every window renderer must receive all deltas.
     let mut shared_textures = egui::TexturesDelta::default();
-    for (_, output) in &mut outputs {
+    for (_, output, _) in &mut outputs {
         shared_textures.append(std::mem::take(&mut output.textures_delta));
     }
 
     update_texture_snapshot(&mut states.texture_snapshot, &shared_textures);
-    for (entity, mut output) in outputs {
+    for (entity, mut output, pointer) in outputs {
         let Some(ui) = states.windows.get(&entity) else {
             continue;
         };
@@ -345,7 +360,7 @@ pub(super) fn run_ui(
             entity,
             output,
             ui.pixels_per_point,
-            &ui.context,
+            pointer,
             &render_states,
             &mut pointer_states,
             &mut primary_pointer,
