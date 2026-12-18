@@ -39,10 +39,10 @@ pub(super) fn block_pointer_input(
         .values()
         .any(|state| state.pointer_over_egui);
 
-    if settings.pointer_button && pointer_is_used {
+    if settings.pointer_button && (pointer_is_used || pointer_is_over_egui) {
         mouse_buttons.reset_all();
     }
-    if settings.scroll && pointer_is_over_egui {
+    if settings.scroll && (pointer_is_used || pointer_is_over_egui) {
         scroll_messages.clear();
     }
     if settings.touch && pointer_is_over_egui {
@@ -56,12 +56,16 @@ pub(super) fn block_pre_update_input(
     mut accumulated_scroll: ResMut<AccumulatedMouseScroll>,
     mut touches: ResMut<Touches>,
 ) {
+    let pointer_is_used = pointer_states
+        .0
+        .values()
+        .any(|state| state.is_using_pointer);
     let pointer_is_over_egui = pointer_states
         .0
         .values()
         .any(|state| state.pointer_over_egui);
 
-    if settings.scroll && pointer_is_over_egui {
+    if settings.scroll && (pointer_is_used || pointer_is_over_egui) {
         // Run after Bevy input accumulation but before the fixed loop reads this frame's scroll.
         *accumulated_scroll = AccumulatedMouseScroll::default();
     }

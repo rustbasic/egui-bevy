@@ -158,7 +158,7 @@ impl EguiBevyPlugin {
         self
     }
 
-    /// Blocks Bevy scroll input while the pointer is over egui.
+    /// Blocks Bevy scroll input while the pointer is over egui or egui is using the pointer.
     ///
     /// Bevy's accumulated scroll is reset after `InputSystems` in `PreUpdate`, before the fixed loop.
     /// The `MouseWheel` queue is cleared after egui reads it in [`EguiBevySet::RunUi`]. The pointer
