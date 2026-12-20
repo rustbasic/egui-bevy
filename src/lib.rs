@@ -11,9 +11,14 @@ use bevy::{
         camera::ExtractedCamera,
         error_handler::{ErrorType, RenderError, RenderErrorHandler, RenderErrorPolicy},
         extract_resource::{ExtractResource, ExtractResourcePlugin},
-        render_resource::RenderPassDescriptor,
+        render_asset::RenderAssets,
+        render_resource::{
+            FilterMode, RenderPassDescriptor, TextureFormat, TextureViewDescriptor, TextureViewId,
+        },
         renderer::{RenderContext, RenderDevice, ViewQuery},
         settings::{RenderCreation, WgpuSettings},
+        sync_world::MainEntity,
+        texture::GpuImage,
         view::{
             ViewTarget,
             window::{ExtractedWindow, SurfaceData},
@@ -111,7 +116,107 @@ pub fn render_plugin_with_backend(backend: RenderBackend) -> bevy::render::Rende
     }
 }
 
+// All image texture state accesses in a Context must use this stable key across frames.
+const IMAGE_TEXTURE_STATE_ID: &str = "egui-bevy-image-textures";
+#[derive(Clone, Default)]
+struct ImageTextureState {
+    requested: HashMap<bevy::asset::AssetId<bevy::image::Image>, Handle<bevy::image::Image>>,
+    texture_ids: HashMap<bevy::asset::AssetId<bevy::image::Image>, egui::TextureId>,
+}
+
+fn prepare_image_texture_frame(context: &egui::Context) {
+    context.data_mut(|data| {
+        data.get_temp_mut_or_default::<ImageTextureState>(egui::Id::unique(IMAGE_TEXTURE_STATE_ID))
+            .requested
+            .clear();
+    });
+}
+
+/// Requests a Bevy image for display in egui and returns its texture ID when ready.
+///
+/// Call this during each UI frame that displays the image. The root viewport renderer
+/// registers the texture on a subsequent render frame.
+///
+/// Images use the `Rgba8Unorm` base format and must store sRGB-encoded RGB values.
+/// For a camera render target, use `Rgba8UnormSrgb` as its view format to encode
+/// colors when Bevy writes the image. egui reads the stored values through an
+/// unorm view without decoding them again.
+pub fn request_image_texture(
+    context: &egui::Context,
+    image: &Handle<bevy::image::Image>,
+) -> Option<egui::TextureId> {
+    let image_id = image.id();
+    context.data_mut(|data| {
+        let state = data
+            .get_temp_mut_or_default::<ImageTextureState>(egui::Id::unique(IMAGE_TEXTURE_STATE_ID));
+        state.requested.insert(image_id, image.clone());
+        state.texture_ids.get(&image_id).copied()
+    })
+}
+
+/// Compatibility name for [`request_image_texture`].
+#[deprecated(note = "Use request_image_texture instead")]
+pub fn image_texture(
+    context: &egui::Context,
+    image: &Handle<bevy::image::Image>,
+) -> Option<egui::TextureId> {
+    request_image_texture(context, image)
+}
+
 type UiCallback = dyn Fn(&egui::Context) + Send + Sync + 'static;
+
+/// Handle for sending egui input events to an [`EguiCameraUi`].
+#[derive(Clone, Default)]
+pub struct EguiCameraUiInput {
+    events: Arc<Mutex<Vec<egui::Event>>>,
+}
+
+impl EguiCameraUiInput {
+    /// Queues an event for the next camera UI frame.
+    /// Pointer positions must be in logical points relative to the camera target.
+    pub fn push_event(&self, event: egui::Event) {
+        if let Ok(mut events) = self.events.lock() {
+            events.push(event);
+        }
+    }
+
+    fn take_events(&self) -> Vec<egui::Event> {
+        self.events
+            .lock()
+            .map(|mut events| std::mem::take(&mut *events))
+            .unwrap_or_default()
+    }
+}
+
+/// Builds an independent egui UI frame for a camera target.
+///
+/// Attach this component to a camera rendering to an image to composite its UI over that target.
+#[derive(Component)]
+pub struct EguiCameraUi {
+    context: egui::Context,
+    ui: Arc<UiCallback>,
+    input: EguiCameraUiInput,
+    pending_frame: Arc<Mutex<Option<FramePacket>>>,
+    texture_snapshot: HashMap<egui::TextureId, Vec<egui::epaint::ImageDelta>>,
+}
+
+impl EguiCameraUi {
+    /// Creates a camera UI with its own egui context.
+    pub fn new(ui: impl Fn(&egui::Context) + Send + Sync + 'static) -> Self {
+        Self {
+            context: create_context(false),
+            ui: Arc::new(ui),
+            input: EguiCameraUiInput::default(),
+            pending_frame: Arc::new(Mutex::new(None)),
+            texture_snapshot: HashMap::new(),
+        }
+    }
+
+    /// Returns a handle that can queue input events for this camera UI.
+    pub fn input(&self) -> EguiCameraUiInput {
+        self.input.clone()
+    }
+}
 
 /// Runs an egui UI callback on Bevy's main thread and composites it over Core2d or Core3d output.
 ///
@@ -192,6 +297,85 @@ struct InputBlockingSettings {
 /// with `egui::Context::show_viewport_deferred` in the UI callback.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct EguiViewport(pub egui::ViewportId);
+/// Whether a deferred egui viewport is embedded in its parent or shown in a native window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewportDisplayMode {
+    Embedded,
+    Deferred,
+}
+
+/// Shows a deferred viewport using the requested display mode for this call.
+///
+/// The Context-wide embed setting is restored after registering the viewport. On WebAssembly,
+/// viewports are always embedded because separate native windows are unavailable.
+pub fn show_viewport_deferred_with_mode(
+    context: &egui::Context,
+    viewport_id: egui::ViewportId,
+    builder: egui::ViewportBuilder,
+    mode: ViewportDisplayMode,
+    callback: impl Fn(&mut egui::Ui, egui::ViewportClass) + Send + Sync + 'static,
+) {
+    struct EmbedViewportsGuard(egui::Context, bool);
+
+    impl Drop for EmbedViewportsGuard {
+        fn drop(&mut self) {
+            self.0.set_embed_viewports(self.1);
+        }
+    }
+
+    let previous = context.embed_viewports();
+    let _restore = EmbedViewportsGuard(context.clone(), previous);
+    #[cfg(not(target_arch = "wasm32"))]
+    context.set_embed_viewports(mode == ViewportDisplayMode::Embedded);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = mode;
+        context.set_embed_viewports(true);
+    }
+    context.show_viewport_deferred(viewport_id, builder, callback);
+}
+
+/// Shows an egui window inside a rectangle in its parent UI.
+///
+/// Use this in an embedded viewport callback to keep a floating window with its parent.
+/// `bounds` uses the parent UI's coordinates and is clipped by the parent UI.
+/// Window positions use coordinates relative to `bounds.min`.
+/// `id_salt` identifies the child within its parent UI. This function sets the window ID and layer order.
+///
+/// egui supports one level of sublayers. The parent must not itself be a sublayer.
+pub fn show_window_in_ui<R>(
+    ui: &egui::Ui,
+    bounds: egui::Rect,
+    id_salt: impl egui::AsIdSalt,
+    window: egui::Window<'_>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<egui::InnerResponse<Option<R>>> {
+    let visible_bounds = bounds.intersect(ui.clip_rect());
+    if !ui.is_visible() || !visible_bounds.is_positive() {
+        return None;
+    }
+
+    let ctx = ui.ctx();
+    let parent_layer = ui.layer_id();
+    let id = ui.make_persistent_id(id_salt);
+    let child_layer = egui::LayerId::new(parent_layer.order, id);
+    let offset = bounds.min.to_vec2();
+    let parent_transform = ctx
+        .layer_transform_to_global(parent_layer)
+        .unwrap_or_default();
+
+    ctx.set_sublayer(parent_layer, child_layer);
+    ctx.set_transform_layer(
+        child_layer,
+        parent_transform * egui::emath::TSTransform::from_translation(offset),
+    );
+    window
+        .id(id)
+        .order(parent_layer.order)
+        .constrain_to(visible_bounds.translate(-offset))
+        .show(ctx, add_contents)
+}
+
 #[derive(Component)]
 pub(crate) struct AutoViewportCamera(Entity);
 
@@ -255,6 +439,7 @@ struct FramePacket {
 #[derive(Clone)]
 struct RenderState {
     context: egui::Context,
+    viewport_id: egui::ViewportId,
     pending_frame: Arc<Mutex<Option<FramePacket>>>,
     initial_textures: Arc<HashMap<egui::TextureId, Vec<egui::epaint::ImageDelta>>>,
     ime_enabled: Arc<AtomicBool>,
@@ -278,6 +463,9 @@ struct UiStates {
 
 #[derive(Resource, Default, Clone)]
 struct RenderStates(BTreeMap<Entity, RenderState>);
+
+#[derive(Resource, Default, Clone)]
+struct CameraRenderStates(BTreeMap<Entity, RenderState>);
 #[derive(Resource, Default)]
 struct RenderDeviceEpoch(u64);
 
@@ -314,6 +502,13 @@ impl ExtractResource<RenderApp> for RenderStates {
         source.clone()
     }
 }
+impl ExtractResource<RenderApp> for CameraRenderStates {
+    type Source = Self;
+
+    fn extract_resource(source: &Self::Source) -> Self {
+        source.clone()
+    }
+}
 
 impl Plugin for EguiBevyPlugin {
     fn build(&self, app: &mut App) {
@@ -338,12 +533,19 @@ impl Plugin for EguiBevyPlugin {
                 closed_viewports: BTreeSet::new(),
             })
             .insert_resource(RenderStates::default())
+            .insert_resource(CameraRenderStates::default())
             .add_plugins(ExtractResourcePlugin::<RenderStates>::default())
+            .add_plugins(ExtractResourcePlugin::<CameraRenderStates>::default())
             .add_systems(Update, ui::cleanup_auto_viewport_cameras);
 
         app.add_systems(
             Update,
-            (input::collect_input, ui::run_ui, input::block_pointer_input)
+            (
+                input::collect_input,
+                ui::run_ui,
+                ui::run_camera_ui,
+                input::block_pointer_input,
+            )
                 .chain()
                 .in_set(EguiBevySet::RunUi),
         );
@@ -390,19 +592,27 @@ fn reset_window_surfaces(
     }
 }
 
+struct RegisteredImageTexture {
+    id: egui::TextureId,
+    source_view: TextureViewId,
+}
+
 #[derive(Default)]
 struct WindowRenderCache {
     renderer: Option<Renderer>,
+    image_textures: HashMap<bevy::asset::AssetId<bevy::image::Image>, RegisteredImageTexture>,
     paint_jobs: Option<Vec<egui::ClippedPrimitive>>,
     pixels_per_point: f32,
 }
 
 fn render_egui(
-    view: ViewQuery<(&ViewTarget, &ExtractedCamera)>,
+    view: ViewQuery<(&ViewTarget, &ExtractedCamera, &MainEntity)>,
     mut render_context: RenderContext,
     render_device: Res<RenderDevice>,
     render_queue: Res<bevy::render::renderer::RenderQueue>,
+    gpu_images: Res<RenderAssets<GpuImage>>,
     render_states: Res<RenderStates>,
+    camera_render_states: Res<CameraRenderStates>,
     device_epoch: Res<RenderDeviceEpoch>,
     mut renderers: Local<BTreeMap<Entity, WindowRenderCache>>,
     mut cached_epoch: Local<Option<u64>>,
@@ -412,15 +622,27 @@ fn render_egui(
         renderers.clear();
         *cached_epoch = Some(device_epoch.0);
     }
-    renderers.retain(|entity, _| render_states.0.contains_key(entity));
+    renderers.retain(|entity, _| {
+        render_states.0.contains_key(entity) || camera_render_states.0.contains_key(entity)
+    });
 
-    let (target, camera) = view.into_inner();
-    let Some(NormalizedRenderTarget::Window(window)) = camera.target.as_ref() else {
-        return;
-    };
-    let window_entity = window.entity();
-    let Some(state) = render_states.0.get(&window_entity) else {
-        return;
+    let (target, camera, main_entity) = view.into_inner();
+    let (target_entity, state) = match camera.target.as_ref() {
+        Some(NormalizedRenderTarget::Window(window)) => {
+            let entity = window.entity();
+            let Some(state) = render_states.0.get(&entity) else {
+                return;
+            };
+            (entity, state)
+        }
+        Some(NormalizedRenderTarget::Image(_)) => {
+            let entity = main_entity.id();
+            let Some(state) = camera_render_states.0.get(&entity) else {
+                return;
+            };
+            (entity, state)
+        }
+        _ => return,
     };
     let Some(target_size) = camera.physical_target_size else {
         return;
@@ -436,7 +658,7 @@ fn render_egui(
         .lock()
         .ok()
         .and_then(|mut pending| pending.take());
-    let cache = renderers.entry(window_entity).or_default();
+    let cache = renderers.entry(target_entity).or_default();
 
     if let Some(packet) = packet.as_mut() {
         let device = render_device.wgpu_device();
@@ -450,6 +672,72 @@ fn render_egui(
             }
             renderer
         });
+        if state.viewport_id == egui::ViewportId::ROOT {
+            let requested = state.context.data_mut(|data| {
+                let image_state = data.get_temp_mut_or_default::<ImageTextureState>(
+                    egui::Id::unique(IMAGE_TEXTURE_STATE_ID),
+                );
+                // Shared viewport render callbacks may revisit ROOT within this UI frame. Keep
+                // requests until the next UI frame resets them so every ROOT pass sees the same set.
+                image_state.requested.clone()
+            });
+            let mut texture_ids = HashMap::new();
+            for (image_id, _) in &requested {
+                if let Some(image) = gpu_images.get(*image_id)
+                    && image.texture_descriptor.format == TextureFormat::Rgba8Unorm
+                {
+                    let source_view = image.texture_view.id();
+                    let previous = cache.image_textures.get(image_id);
+                    if let Some(previous) = previous
+                        && previous.source_view == source_view
+                    {
+                        texture_ids.insert(*image_id, previous.id);
+                        continue;
+                    }
+
+                    // Bevy can render through an sRGB view. egui expects the encoded bytes.
+                    let unorm_view = image.view_format().is_srgb().then(|| {
+                        image.texture.create_view(&TextureViewDescriptor {
+                            format: Some(TextureFormat::Rgba8Unorm),
+                            ..Default::default()
+                        })
+                    });
+                    let view = unorm_view.as_ref().unwrap_or(&image.texture_view);
+                    let id = if let Some(previous) = previous {
+                        renderer.update_egui_texture_from_wgpu_texture(
+                            device,
+                            view,
+                            FilterMode::Linear,
+                            previous.id,
+                        );
+                        previous.id
+                    } else {
+                        renderer.register_native_texture(device, view, FilterMode::Linear)
+                    };
+                    cache
+                        .image_textures
+                        .insert(*image_id, RegisteredImageTexture { id, source_view });
+                    texture_ids.insert(*image_id, id);
+                } else if let Some(previous) = cache.image_textures.get(image_id) {
+                    // Keep a previously registered image alive while its asset is temporarily unavailable.
+                    texture_ids.insert(*image_id, previous.id);
+                }
+            }
+            cache.image_textures.retain(|image_id, texture| {
+                if requested.contains_key(image_id) {
+                    true
+                } else {
+                    renderer.free_texture(&texture.id);
+                    false
+                }
+            });
+            state.context.data_mut(|data| {
+                data.get_temp_mut_or_default::<ImageTextureState>(egui::Id::unique(
+                    IMAGE_TEXTURE_STATE_ID,
+                ))
+                .texture_ids = texture_ids;
+            });
+        }
         for (id, deltas) in packet.output.textures_delta.set.drain() {
             for delta in deltas {
                 renderer.update_texture(device, &render_queue, id, &delta);

@@ -1,8 +1,11 @@
 # Multi-viewport example
 
-This example requests two deferred viewports while sharing one egui context on native platforms: the Mapped Inspector is associated with an existing Bevy window using `EguiViewport` and renders a 3D cube, while the Automatic Preview has no mapping and gets a Bevy window and camera created by the plugin.
+The root viewport lets you open the same three scenes using Image target or Deferred Viewport.
 
-Both callbacks draw directly into the supplied `Ui` when the viewport is embedded, and use an `egui::Window` when running in a native viewport window. The 3D cube is rendered only in the native Mapped Inspector Bevy window. In a browser, both deferred viewports remain embedded in the root viewport.
+- **Image target** demonstrates an Embedded Viewport in the root viewport. A Bevy camera renders to an image, `egui_bevy::request_image_texture` makes it available to egui, and `egui_bevy::show_window_in_ui` keeps the controls inside the embedded viewport.
+- **Deferred Viewport** opens a separate Bevy window on native platforms. Mapped Inspector uses an existing window through `EguiViewport`. The plugin creates windows and cameras for Automatic Preview and Scene Controls. In a browser, the deferred requests display inside the root viewport.
+
+Both views share the scene, controls, and notes. Over the scene outside the control panel, left-drag moves the cube, right-drag orbits the camera, and the mouse wheel resizes the cube.
 
 ## Run natively
 
