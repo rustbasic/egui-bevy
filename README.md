@@ -12,10 +12,17 @@ A small integration between egui and Bevy.
 
 [IQPush](https://rustbasic.github.io/iqpush/) is a Sokoban-style game built with egui-bevy. [Play the live demo](https://rustbasic.github.io/iqpush/) | [GitHub project](https://github.com/rustbasic/iqpush).
 
+## What's new in 0.5.0
+
+- Use `show_viewport_deferred_with_mode()` to choose an embedded viewport inside its parent or a deferred viewport in a native Bevy window. On WebAssembly, deferred viewports are embedded.
+- Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
+- The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
+
 ## Dependencies
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
+| 0.5.0 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
@@ -69,7 +76,9 @@ commands.spawn((Window::default(), EguiViewport(inspector)));
 
 The primary window is the root viewport. Existing secondary Bevy windows are associated with deferred child viewports only when marked with `EguiViewport`; on native platforms, the plugin creates a Bevy window and camera for each unmapped deferred viewport.
 
-`examples/windows-overlay` demonstrates a 2D scene with egui. `examples/multi-window` demonstrates independent egui contexts in multiple native Bevy windows (the browser version uses one canvas). `examples/multi-viewport` demonstrates shared deferred viewports: a mapped Inspector window and an automatically created native Preview window; both viewports are embedded in the root viewport in a browser. `examples/split-screen` compares one rotating 3D scene through two adjustable camera viewports in one Bevy window. Its left and right camera-control windows can be moved freely and are not confined to their corresponding viewports. Both windows share a single egui context and input; they are not independent camera-specific UIs. `examples/windows-3d-overlay` demonstrates a rotating 3D cube with interactive egui controls on Windows.
+Use `show_viewport_deferred_with_mode` with `ViewportDisplayMode::Embedded` to display a viewport inside its parent. The multi-viewport example shows the same scene in both display modes. Its Image target option displays a Bevy camera image in an embedded viewport through `request_image_texture` and draws a contained egui window with `show_window_in_ui`.
+
+`examples/windows-overlay` demonstrates a 2D scene with egui. `examples/multi-window` demonstrates independent egui contexts in multiple native Bevy windows (the browser version uses one canvas). `examples/multi-viewport` demonstrates an existing Bevy window mapped with `EguiViewport`, deferred windows created by the plugin, and interactive Image targets embedded in the root viewport. `examples/split-screen` compares one rotating 3D scene through two adjustable camera viewports in one Bevy window. Its left and right camera-control windows can be moved freely and are not confined to their corresponding viewports. Both windows share a single egui context and input; they are not independent camera-specific UIs. `examples/windows-3d-overlay` demonstrates a rotating 3D cube with interactive egui controls on Windows.
 `examples/wasm-3d-overlay` is the WebGPU-only browser version. It is intended for GitHub Pages and requires a browser with WebGPU support; it does not include a WebGL2 fallback.
 
 ## Development

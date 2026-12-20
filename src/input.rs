@@ -11,7 +11,8 @@ use bevy::{
         ButtonState,
         keyboard::{Key as BevyKey, KeyCode as BevyKeyCode, KeyboardInput},
         mouse::{
-            AccumulatedMouseScroll, MouseButton, MouseButtonInput, MouseScrollUnit, MouseWheel,
+            AccumulatedMouseMotion, AccumulatedMouseScroll, MouseButton, MouseButtonInput,
+            MouseScrollUnit, MouseWheel,
         },
         touch::{ForceTouch, TouchInput, TouchPhase as BevyTouchPhase, Touches},
     },
@@ -90,6 +91,7 @@ pub(super) fn collect_input(
     mut ime_events: MessageReader<Ime>,
     mut keyboard_events: MessageReader<KeyboardInput>,
     keyboard: Res<ButtonInput<BevyKey>>,
+    mouse_motion: Res<AccumulatedMouseMotion>,
 ) {
     let primary = primary_window.single().ok();
     #[cfg(not(target_arch = "wasm32"))]
@@ -196,6 +198,7 @@ pub(super) fn collect_input(
             let context = state.context.clone();
             RenderState {
                 context,
+                viewport_id: *viewport_id,
                 pending_frame: Arc::new(Mutex::new(None)),
                 ime_enabled: Arc::new(AtomicBool::new(false)),
                 ime_position: Arc::new(Mutex::new(Vec2::ZERO)),
@@ -315,6 +318,25 @@ pub(super) fn collect_input(
         if ui.active_touches.is_empty() {
             ui.cursor = None;
             ui.events.push(egui::Event::PointerGone);
+        }
+    }
+
+    // Bevy's raw motion has no window ID. Use the focused window with a mouse cursor.
+    if mouse_motion.delta != Vec2::ZERO {
+        let window = windows.iter().find(|(entity, window, _)| {
+            window.focused
+                && states
+                    .windows
+                    .get(entity)
+                    .is_some_and(|ui| ui.cursor.is_some() && ui.active_touches.is_empty())
+        });
+        if let Some((entity, _, _)) = window
+            && let Some(ui) = states.windows.get_mut(&entity)
+        {
+            ui.events.push(egui::Event::MouseMoved(egui::vec2(
+                mouse_motion.delta.x,
+                mouse_motion.delta.y,
+            )));
         }
     }
 

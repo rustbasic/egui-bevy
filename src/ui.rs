@@ -3,11 +3,11 @@ use super::EguiViewport;
 #[cfg(target_arch = "wasm32")]
 use super::web_input;
 use super::{
-    AutoViewportCamera, EguiPointerState, EguiWindowPointerStates, FramePacket, RenderStates,
-    UiState, UiStates,
+    AutoViewportCamera, CameraRenderStates, EguiCameraUi, EguiPointerState,
+    EguiWindowPointerStates, FramePacket, RenderState, RenderStates, UiState, UiStates,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use bevy::camera::{Camera2d, RenderTarget, visibility::RenderLayers};
+use bevy::camera::{Camera3d, RenderTarget, visibility::RenderLayers};
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::window::WindowRef;
 use bevy::{
@@ -15,8 +15,11 @@ use bevy::{
     prelude::*,
     window::{PrimaryWindow, Window},
 };
-use std::collections::HashMap;
-use std::sync::atomic::Ordering;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 fn make_raw_input(
     ui: &mut UiState,
@@ -142,6 +145,7 @@ pub(super) fn run_ui(
                     ..Default::default()
                 },
             );
+            super::prepare_image_texture_frame(&ui.context);
             let input = make_raw_input(ui, viewports);
             let output = ui.context.run_ui(input, |ctx| (ui.ui)(ctx));
             let pointer = EguiPointerState {
@@ -223,6 +227,7 @@ pub(super) fn run_ui(
         viewports.insert(ui.viewport_id, info);
     }
 
+    super::prepare_image_texture_frame(&context);
     let root_input = {
         let ui = states
             .windows
@@ -245,6 +250,53 @@ pub(super) fn run_ui(
         states
             .closed_viewports
             .retain(|viewport_id| outputs[0].1.viewport_output.contains_key(viewport_id));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // A generated deferred viewport should exist only while the root frame requests it.
+        let unrequested_viewports: Vec<_> = states
+            .auto_viewports
+            .iter()
+            .filter(|(viewport_id, _)| !outputs[0].1.viewport_output.contains_key(viewport_id))
+            .map(|(viewport_id, entity)| (*viewport_id, *entity))
+            .collect();
+        for (viewport_id, window_entity) in unrequested_viewports {
+            states.auto_viewports.remove(&viewport_id);
+            states.windows.remove(&window_entity);
+            states.window_texture_snapshots.remove(&window_entity);
+            commands.entity(window_entity).despawn();
+            for (camera, auto_camera) in &auto_cameras {
+                if auto_camera.0 == window_entity {
+                    commands.entity(camera).despawn();
+                }
+            }
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let embedded_auto_viewports: Vec<_> = states
+            .auto_viewports
+            .iter()
+            .filter_map(|(viewport_id, entity)| {
+                outputs[0]
+                    .1
+                    .viewport_output
+                    .get(viewport_id)
+                    .filter(|viewport| viewport.class == egui::ViewportClass::EmbeddedWindow)
+                    .map(|_| (*viewport_id, *entity))
+            })
+            .collect();
+        for (viewport_id, window_entity) in embedded_auto_viewports {
+            states.auto_viewports.remove(&viewport_id);
+            states.windows.remove(&window_entity);
+            states.window_texture_snapshots.remove(&window_entity);
+            commands.entity(window_entity).despawn();
+            for (camera, auto_camera) in &auto_cameras {
+                if auto_camera.0 == window_entity {
+                    commands.entity(camera).despawn();
+                }
+            }
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
     if states.shared_viewports {
@@ -294,7 +346,7 @@ pub(super) fn run_ui(
             }
             let window_entity = commands.spawn((window, EguiViewport(viewport_id))).id();
             commands.spawn((
-                Camera2d,
+                Camera3d::default(),
                 // Generated egui viewports must not render unrelated Bevy scene layers.
                 RenderLayers::none(),
                 RenderTarget::Window(WindowRef::Entity(window_entity)),
@@ -371,6 +423,68 @@ pub(super) fn run_ui(
     }
 
     shared_textures.clear();
+}
+
+pub(super) fn run_camera_ui(
+    mut cameras: Query<(Entity, &Camera, &mut EguiCameraUi)>,
+    mut camera_render_states: ResMut<CameraRenderStates>,
+) {
+    let mut render_states = BTreeMap::new();
+    for (entity, camera, mut camera_ui) in &mut cameras {
+        let Some(size) = camera.physical_viewport_size() else {
+            continue;
+        };
+        let scale = camera
+            .target_scaling_factor()
+            .unwrap_or(1.0)
+            .max(f32::EPSILON);
+        let mut viewports = egui::ViewportIdMap::default();
+        viewports.insert(
+            egui::ViewportId::ROOT,
+            egui::ViewportInfo {
+                native_pixels_per_point: Some(scale),
+                ..Default::default()
+            },
+        );
+        let input = egui::RawInput {
+            viewport_id: egui::ViewportId::ROOT,
+            viewports,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(size.x as f32 / scale, size.y as f32 / scale),
+            )),
+            events: camera_ui.input.take_events(),
+            ..Default::default()
+        };
+        super::prepare_image_texture_frame(&camera_ui.context);
+        let output = camera_ui.context.run_ui(input, |ctx| (camera_ui.ui)(ctx));
+        update_texture_snapshot(&mut camera_ui.texture_snapshot, &output.textures_delta);
+        if let Ok(mut pending) = camera_ui.pending_frame.lock() {
+            let packet = FramePacket {
+                output,
+                pixels_per_point: scale,
+            };
+            if let Some(previous) = pending.as_mut() {
+                // Preserve incremental texture updates if rendering falls behind UI frames.
+                previous.output.append(packet.output);
+                previous.pixels_per_point = packet.pixels_per_point;
+            } else {
+                *pending = Some(packet);
+            }
+        }
+        render_states.insert(
+            entity,
+            RenderState {
+                context: camera_ui.context.clone(),
+                viewport_id: egui::ViewportId::ROOT,
+                pending_frame: camera_ui.pending_frame.clone(),
+                initial_textures: Arc::new(camera_ui.texture_snapshot.clone()),
+                ime_enabled: Arc::new(AtomicBool::new(false)),
+                ime_position: Arc::new(Mutex::new(Vec2::ZERO)),
+            },
+        );
+    }
+    camera_render_states.0 = render_states;
 }
 
 pub(super) fn cleanup_auto_viewport_cameras(
