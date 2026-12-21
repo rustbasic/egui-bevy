@@ -29,8 +29,7 @@ A small integration between egui and Bevy.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.5.1 | 0.38.1 | ^0.20.0 |
-| 0.5.0 | 0.38.1 | ^0.20.0 |
+| 0.5.0–0.5.2 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 

@@ -7,7 +7,7 @@ use bevy::{
     ecs::entity::ContainsEntity,
     prelude::*,
     render::{
-        RenderApp, RenderStartup,
+        Render, RenderApp, RenderStartup, RenderSystems,
         camera::ExtractedCamera,
         error_handler::{ErrorType, RenderError, RenderErrorHandler, RenderErrorPolicy},
         extract_resource::{ExtractResource, ExtractResourcePlugin},
@@ -21,7 +21,7 @@ use bevy::{
         texture::GpuImage,
         view::{
             ViewTarget,
-            window::{ExtractedWindow, SurfaceData},
+            window::{ExtractedWindow, SurfaceData, create_surfaces},
         },
     },
 };
@@ -611,10 +611,18 @@ impl Plugin for EguiBevyPlugin {
         let render_app = app
             .get_sub_app_mut(RenderApp)
             .expect("EguiBevyPlugin requires Bevy's render plugins");
-        render_app.init_resource::<RenderDeviceEpoch>().add_systems(
-            RenderStartup,
-            (advance_render_device_epoch, reset_window_surfaces),
-        );
+        render_app
+            .init_resource::<RenderDeviceEpoch>()
+            .add_systems(
+                RenderStartup,
+                (advance_render_device_epoch, reset_window_surfaces),
+            )
+            .add_systems(
+                Render,
+                drop_stale_view_targets
+                    .in_set(RenderSystems::PrepareViews)
+                    .before(create_surfaces),
+            );
 
         #[cfg(target_arch = "wasm32")]
         web_input::install();
@@ -643,6 +651,18 @@ fn reset_window_surfaces(
         window.swap_chain_texture_format = None;
         window.swap_chain_texture_view_format = None;
         commands.entity(entity).remove::<SurfaceData>();
+    }
+}
+
+fn drop_stale_view_targets(
+    mut commands: Commands,
+    views: Query<Entity, (With<ViewTarget>, Without<ExtractedCamera>)>,
+) {
+    // Bevy removes ExtractedCamera when a minimized window reaches zero size.
+    // Its resize cleanup then misses the old ViewTarget, which still holds the
+    // swap-chain view and prevents DX12 from resizing the buffers.
+    for entity in &views {
+        commands.entity(entity).remove::<ViewTarget>();
     }
 }
 
