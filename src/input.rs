@@ -27,18 +27,22 @@ use std::{
 pub(super) fn block_pointer_input(
     settings: Res<super::InputBlockingSettings>,
     pointer_states: Res<EguiWindowPointerStates>,
+    windows: Query<Entity, With<Window>>,
     mut mouse_buttons: ResMut<ButtonInput<MouseButton>>,
     mut scroll_messages: ResMut<Messages<MouseWheel>>,
     mut touch_messages: ResMut<Messages<TouchInput>>,
 ) {
-    let pointer_is_used = pointer_states
-        .0
-        .values()
-        .any(|state| state.is_using_pointer);
-    let pointer_is_over_egui = pointer_states
-        .0
-        .values()
-        .any(|state| state.pointer_over_egui);
+    // Bevy's aggregate input has no window ownership. Keep the legacy
+    // behavior for single-window apps and leave it intact for multi-window apps.
+    let Some(pointer) = windows
+        .single()
+        .ok()
+        .and_then(|window| pointer_states.get(window))
+    else {
+        return;
+    };
+    let pointer_is_used = pointer.is_using_pointer;
+    let pointer_is_over_egui = pointer.pointer_over_egui;
 
     if settings.pointer_button && (pointer_is_used || pointer_is_over_egui) {
         mouse_buttons.reset_all();
@@ -54,17 +58,21 @@ pub(super) fn block_pointer_input(
 pub(super) fn block_pre_update_input(
     settings: Res<super::InputBlockingSettings>,
     pointer_states: Res<EguiWindowPointerStates>,
+    windows: Query<Entity, With<Window>>,
     mut accumulated_scroll: ResMut<AccumulatedMouseScroll>,
     mut touches: ResMut<Touches>,
 ) {
-    let pointer_is_used = pointer_states
-        .0
-        .values()
-        .any(|state| state.is_using_pointer);
-    let pointer_is_over_egui = pointer_states
-        .0
-        .values()
-        .any(|state| state.pointer_over_egui);
+    // Bevy's aggregate input has no window ownership. Keep the legacy
+    // behavior for single-window apps and leave it intact for multi-window apps.
+    let Some(pointer) = windows
+        .single()
+        .ok()
+        .and_then(|window| pointer_states.get(window))
+    else {
+        return;
+    };
+    let pointer_is_used = pointer.is_using_pointer;
+    let pointer_is_over_egui = pointer.pointer_over_egui;
 
     if settings.scroll && (pointer_is_used || pointer_is_over_egui) {
         // Run after Bevy input accumulation but before the fixed loop reads this frame's scroll.
@@ -114,6 +122,7 @@ pub(super) fn collect_input(
                 [window.physical_width(), window.physical_height()],
                 window.scale_factor(),
                 window.cursor_position(),
+                window.focused,
             ))
         })
         .collect();
@@ -153,7 +162,7 @@ pub(super) fn collect_input(
 
     let shared_context = states.shared_context.clone();
     let shared_viewports = states.shared_viewports;
-    for (entity, viewport_id, size, scale, cursor) in &window_info {
+    for (entity, viewport_id, size, scale, cursor, focused) in &window_info {
         let texture_snapshot = Arc::new(if shared_viewports {
             states.texture_snapshot.clone()
         } else {
@@ -174,6 +183,9 @@ pub(super) fn collect_input(
                 events: Vec::new(),
                 pending_clipboard_read: None,
                 cursor: None,
+                last_mouse_cursor: None,
+                image_texture_ids: Default::default(),
+                focused: *focused,
                 active_touches: BTreeSet::new(),
                 pointer_touch_id: None,
                 size_in_pixels: *size,
@@ -188,8 +200,10 @@ pub(super) fn collect_input(
         state.size_in_pixels = *size;
         state.pixels_per_point = *scale;
         state.events.clear();
+        state.focused = *focused;
         if state.active_touches.is_empty() {
             state.cursor = cursor.map(|p| egui::pos2(p.x, p.y));
+            state.last_mouse_cursor = state.cursor.or(state.last_mouse_cursor);
         }
         if let Some(read) = state.pending_clipboard_read.take() {
             append_clipboard_read(state, read);
@@ -198,7 +212,7 @@ pub(super) fn collect_input(
             let context = state.context.clone();
             RenderState {
                 context,
-                viewport_id: *viewport_id,
+                image_texture_ids: state.image_texture_ids.clone(),
                 pending_frame: Arc::new(Mutex::new(None)),
                 ime_enabled: Arc::new(AtomicBool::new(false)),
                 ime_position: Arc::new(Mutex::new(Vec2::ZERO)),
@@ -308,6 +322,7 @@ pub(super) fn collect_input(
         }
         let pos = egui::pos2(event.position.x, event.position.y);
         ui.cursor = Some(pos);
+        ui.last_mouse_cursor = Some(pos);
         ui.events.push(egui::Event::PointerMoved(pos));
     }
 
@@ -347,7 +362,13 @@ pub(super) fn collect_input(
         if !ui.active_touches.is_empty() {
             continue;
         }
-        let Some(pos) = ui.cursor else { continue };
+        let pressed = event.state == ButtonState::Pressed;
+        let pos = if pressed {
+            ui.cursor
+        } else {
+            ui.cursor.or(ui.last_mouse_cursor)
+        };
+        let Some(pos) = pos else { continue };
         let button = match event.button {
             MouseButton::Left => egui::PointerButton::Primary,
             MouseButton::Right => egui::PointerButton::Secondary,
@@ -359,9 +380,12 @@ pub(super) fn collect_input(
         ui.events.push(egui::Event::PointerButton {
             pos,
             button,
-            pressed: event.state == ButtonState::Pressed,
+            pressed,
             modifiers,
         });
+        if ui.cursor.is_none() {
+            ui.events.push(egui::Event::PointerGone);
+        }
     }
 
     for event in mouse_wheels.read() {

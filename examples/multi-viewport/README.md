@@ -7,6 +7,8 @@ The root viewport lets you open the same three scenes using Image target or Defe
 
 Both views share the scene, controls, and notes. Over the scene outside the control panel, left-drag moves the cube, right-drag orbits the camera, and the mouse wheel resizes the cube.
 
+Expand **Camera preview** in a Deferred Viewport to display its Bevy camera texture. On native platforms, expand **Window controls** to change that window's title or size, or request focus for the Root Viewport. The example reads `EguiWindowPointerInputs` so input from egui in one window does not block scene controls in another.
+
 ## Run natively
 
 From this directory, run:

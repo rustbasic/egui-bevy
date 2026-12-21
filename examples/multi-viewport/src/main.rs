@@ -1,13 +1,8 @@
-use bevy::{
-    camera::visibility::RenderLayers,
-    input::mouse::{AccumulatedMouseMotion, MouseWheel},
-    prelude::*,
-    render::render_resource::TextureFormat,
-};
+use bevy::{camera::visibility::RenderLayers, prelude::*, render::render_resource::TextureFormat};
 use egui_bevy::{
-    EguiBevyPlugin, EguiBevySet, EguiViewport, RenderBackend, ViewportDisplayMode,
-    render_plugin_with_backend, request_image_texture, show_viewport_deferred_with_mode,
-    show_window_in_ui,
+    EguiBevyPlugin, EguiBevySet, EguiViewport, EguiWindowPointerInputs, RenderBackend,
+    ViewportDisplayMode, render_plugin_with_backend, request_image_texture,
+    show_viewport_deferred_with_mode, show_window_in_ui,
 };
 use std::sync::{Arc, Mutex};
 
@@ -332,8 +327,12 @@ fn show_ui(
         let panel = move |ui: &mut egui::Ui| {
             show_viewport_panel(ui, &visibility, index, |ui| contents(ui, &text));
         };
+        let image = images
+            .as_ref()
+            .and_then(|images| images.get(index))
+            .cloned();
         if image_target_open[index]
-            && let Some(image) = images.as_ref().and_then(|images| images.get(index))
+            && let Some(image) = &image
         {
             let input = image_input.clone();
             let viewport = viewport_ids[index];
@@ -354,15 +353,52 @@ fn show_ui(
                 egui::ViewportBuilder::default().with_title(deferred_title),
                 ViewportDisplayMode::Deferred,
                 move |ui, class| {
-                    if class == egui::ViewportClass::EmbeddedWindow {
+                    let contents = |ui: &mut egui::Ui| {
                         panel(ui);
+                        if let Some(image) = &image {
+                            ui.collapsing("Camera preview", |ui| {
+                                if let Some(texture) = request_image_texture(ui.ctx(), image) {
+                                    ui.add(egui::Image::new(egui::load::SizedTexture::new(
+                                        texture,
+                                        egui::vec2(160.0, 120.0),
+                                    )));
+                                } else {
+                                    ui.label("Waiting for camera image...");
+                                }
+                            });
+                        }
+                    };
+                    if class == egui::ViewportClass::EmbeddedWindow {
+                        contents(ui);
                     } else {
-                        egui::Window::new(panel_title).show(ui.ctx(), &panel);
+                        egui::Window::new(panel_title).show(ui.ctx(), |ui| {
+                            contents(ui);
+                            #[cfg(not(target_arch = "wasm32"))]
+                            show_native_window_controls(ui, deferred_title);
+                        });
                     }
                 },
             );
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn show_native_window_controls(ui: &mut egui::Ui, title: &str) {
+    ui.collapsing("Window controls", |ui| {
+        if ui.button("Change window title").clicked() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} — Renamed")));
+        }
+        if ui.button("Set window size to 640 × 480").clicked() {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(640.0, 480.0)));
+        }
+        if ui.button("Focus Root Viewport").clicked() {
+            ui.ctx()
+                .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+        }
+    });
 }
 
 fn show_viewport_contents(ui: &mut egui::Ui, id: egui::Id, description: &str, hint: &str) {
@@ -695,45 +731,44 @@ fn collect_image_input(response: &egui::Response, emit: impl Fn(SceneAction)) {
 
 fn control_scenes(
     image_input: Res<ImageSceneInput>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    motion: Res<AccumulatedMouseMotion>,
-    mut wheel: MessageReader<MouseWheel>,
-    windows: Query<(
-        Entity,
-        &Window,
-        Option<&EguiViewport>,
-        Has<bevy::window::PrimaryWindow>,
-    )>,
+    pointer_inputs: Res<EguiWindowPointerInputs>,
+    windows: Query<
+        (
+            Entity,
+            Option<&EguiViewport>,
+            Has<bevy::window::PrimaryWindow>,
+        ),
+        With<Window>,
+    >,
     mut boxes: Query<(&DemoBox, &mut Transform), Without<OrbitCamera>>,
     mut cameras: Query<(&SceneCamera, &mut OrbitCamera, &mut Transform)>,
 ) {
-    let window_viewport = |viewport: Option<&EguiViewport>, primary| {
-        if primary {
-            Some(egui::ViewportId::ROOT)
-        } else {
-            viewport.map(|viewport| viewport.0)
-        }
-    };
     let mut actions = std::mem::take(&mut *image_input.0.lock().unwrap());
-    if motion.delta != Vec2::ZERO
-        && let Some((_, _, viewport, primary)) = windows
-            .iter()
-            .find(|(_, window, _, _)| window.focused && window.cursor_position().is_some())
-        && let Some(viewport) = window_viewport(viewport, primary)
-    {
-        if buttons.pressed(MouseButton::Left) {
-            actions.push((viewport, SceneAction::Move(motion.delta)));
+    for (window, viewport, primary) in &windows {
+        let viewport = if primary {
+            egui::ViewportId::ROOT
+        } else if let Some(viewport) = viewport {
+            viewport.0
+        } else {
+            continue;
+        };
+        let Some(input) = pointer_inputs.get(window) else {
+            continue;
+        };
+        if input.motion != Vec2::ZERO {
+            if input.buttons.pressed(MouseButton::Left) {
+                actions.push((viewport, SceneAction::Move(input.motion)));
+            }
+            if input.buttons.pressed(MouseButton::Right) {
+                actions.push((viewport, SceneAction::Orbit(input.motion)));
+            }
         }
-        if buttons.pressed(MouseButton::Right) {
-            actions.push((viewport, SceneAction::Orbit(motion.delta)));
-        }
-    }
-    for event in wheel.read() {
-        if let Ok((_, _, viewport, primary)) = windows.get(event.window)
-            && let Some(viewport) = window_viewport(viewport, primary)
-        {
-            actions.push((viewport, SceneAction::Resize(event.y)));
-        }
+        actions.extend(
+            input
+                .wheel
+                .iter()
+                .map(|event| (viewport, SceneAction::Resize(event.y))),
+        );
     }
 
     for (viewport, action) in actions {
@@ -792,9 +827,7 @@ mod tests {
             .init_resource::<Assets<Image>>()
             .insert_resource(ImageTargetHandle(Arc::new(Mutex::new(None))))
             .init_resource::<ImageSceneInput>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<AccumulatedMouseMotion>()
-            .add_message::<MouseWheel>()
+            .init_resource::<EguiWindowPointerInputs>()
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
@@ -863,7 +896,7 @@ mod tests {
         let actions = RefCell::new(Vec::new());
         let mut bounds = Rect::NOTHING;
         let mut frame = |events: Vec<Event>| {
-            let _ = context.run_ui(
+            let mut output = context.run_ui(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 500.0))),
                     events,
@@ -893,6 +926,7 @@ mod tests {
                         });
                 },
             );
+            output.textures_delta.clear();
             (bounds, actions.take())
         };
 

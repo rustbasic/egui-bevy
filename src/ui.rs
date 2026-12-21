@@ -5,6 +5,7 @@ use super::web_input;
 use super::{
     AutoViewportCamera, CameraRenderStates, EguiCameraUi, EguiPointerState,
     EguiWindowPointerStates, FramePacket, RenderState, RenderStates, UiState, UiStates,
+    run_image_texture_frame,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::camera::{Camera3d, RenderTarget, visibility::RenderLayers};
@@ -32,6 +33,7 @@ fn make_raw_input(
     );
     egui::RawInput {
         viewport_id: ui.viewport_id,
+        focused: ui.focused,
         viewports,
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, logical_size)),
         events: std::mem::take(&mut ui.events),
@@ -58,8 +60,7 @@ fn update_texture_snapshot(
 }
 fn finish_output(
     entity: Entity,
-    output: egui::FullOutput,
-    pixels_per_point: f32,
+    packet: FramePacket,
     pointer: EguiPointerState,
     render_states: &RenderStates,
     pointer_states: &mut EguiWindowPointerStates,
@@ -68,6 +69,7 @@ fn finish_output(
     clipboard: &mut Clipboard,
     windows: &mut Query<&mut Window>,
 ) {
+    let output = &packet.output;
     #[cfg(target_arch = "wasm32")]
     if Some(entity) == primary {
         web_input::update_focus(output.platform_output.ime.is_some());
@@ -102,15 +104,9 @@ fn finish_output(
         }
     }
 
-    let packet = FramePacket {
-        output,
-        pixels_per_point,
-    };
     if let Ok(mut pending) = render.pending_frame.lock() {
         if let Some(previous) = pending.as_mut() {
-            // Preserve incremental texture updates if rendering falls behind UI frames.
-            previous.output.append(packet.output);
-            previous.pixels_per_point = packet.pixels_per_point;
+            previous.append(packet);
         } else {
             *pending = Some(packet);
         }
@@ -142,24 +138,35 @@ pub(super) fn run_ui(
                 ui.viewport_id,
                 egui::ViewportInfo {
                     native_pixels_per_point: Some(scale),
+                    focused: Some(ui.focused),
                     ..Default::default()
                 },
             );
-            super::prepare_image_texture_frame(&ui.context);
             let input = make_raw_input(ui, viewports);
-            let output = ui.context.run_ui(input, |ctx| (ui.ui)(ctx));
+            let packet = run_image_texture_frame(
+                &ui.context,
+                &ui.image_texture_ids,
+                ui.pixels_per_point,
+                || ui.context.run_ui(input, |ctx| (ui.ui)(ctx)),
+            );
+            #[cfg(not(target_arch = "wasm32"))]
+            super::viewport_commands::queue_viewport_commands(
+                &mut commands,
+                &packet.output.viewport_output,
+                ui.context.zoom_factor(),
+                |id| (id == ui.viewport_id).then_some(*entity),
+            );
             let pointer = EguiPointerState {
                 pointer_over_egui: ui.context.is_pointer_over_egui(),
                 is_using_pointer: ui.context.egui_is_using_pointer(),
             };
             update_texture_snapshot(
                 texture_snapshots.entry(*entity).or_default(),
-                &output.textures_delta,
+                &packet.output.textures_delta,
             );
             finish_output(
                 *entity,
-                output,
-                ui.pixels_per_point,
+                packet,
                 pointer,
                 &render_states,
                 &mut pointer_states,
@@ -213,12 +220,15 @@ pub(super) fn run_ui(
         return;
     };
     let context = root_ui.context.clone();
+    let root_texture_ids = root_ui.image_texture_ids.clone();
+    let root_scale = root_ui.pixels_per_point;
     let root_id = root_ui.viewport_id;
     let mut viewports = egui::ViewportIdMap::default();
 
     for (entity, ui) in &states.windows {
         let mut info = egui::ViewportInfo {
             native_pixels_per_point: Some(ui.pixels_per_point.max(f32::EPSILON)),
+            focused: Some(ui.focused),
             ..Default::default()
         };
         if *entity != primary {
@@ -227,7 +237,6 @@ pub(super) fn run_ui(
         viewports.insert(ui.viewport_id, info);
     }
 
-    super::prepare_image_texture_frame(&context);
     let root_input = {
         let ui = states
             .windows
@@ -235,21 +244,27 @@ pub(super) fn run_ui(
             .expect("root window exists");
         make_raw_input(ui, viewports)
     };
-    let root_output = context.run_ui(root_input, |ctx| {
-        let callback = states.callback.as_ref().expect("UI callback exists");
-        callback(ctx);
+    let root_packet = run_image_texture_frame(&context, &root_texture_ids, root_scale, || {
+        context.run_ui(root_input, |ctx| {
+            let callback = states.callback.as_ref().expect("UI callback exists");
+            callback(ctx);
+        })
     });
     let root_pointer = EguiPointerState {
         pointer_over_egui: context.is_pointer_over_egui(),
         is_using_pointer: context.egui_is_using_pointer(),
     };
-    let mut outputs = vec![(primary, root_output, root_pointer)];
+    let mut outputs = vec![(primary, root_packet, root_pointer)];
     #[cfg(not(target_arch = "wasm32"))]
     {
         // Keep closed viewports suppressed while requested; dropping the request permits reopening.
-        states
-            .closed_viewports
-            .retain(|viewport_id| outputs[0].1.viewport_output.contains_key(viewport_id));
+        states.closed_viewports.retain(|viewport_id| {
+            outputs[0]
+                .1
+                .output
+                .viewport_output
+                .contains_key(viewport_id)
+        });
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -257,7 +272,13 @@ pub(super) fn run_ui(
         let unrequested_viewports: Vec<_> = states
             .auto_viewports
             .iter()
-            .filter(|(viewport_id, _)| !outputs[0].1.viewport_output.contains_key(viewport_id))
+            .filter(|(viewport_id, _)| {
+                !outputs[0]
+                    .1
+                    .output
+                    .viewport_output
+                    .contains_key(viewport_id)
+            })
             .map(|(viewport_id, entity)| (*viewport_id, *entity))
             .collect();
         for (viewport_id, window_entity) in unrequested_viewports {
@@ -280,6 +301,7 @@ pub(super) fn run_ui(
             .filter_map(|(viewport_id, entity)| {
                 outputs[0]
                     .1
+                    .output
                     .viewport_output
                     .get(viewport_id)
                     .filter(|viewport| viewport.class == egui::ViewportClass::EmbeddedWindow)
@@ -300,7 +322,7 @@ pub(super) fn run_ui(
     }
     #[cfg(not(target_arch = "wasm32"))]
     if states.shared_viewports {
-        for (&viewport_id, viewport) in &outputs[0].1.viewport_output {
+        for (&viewport_id, viewport) in &outputs[0].1.output.viewport_output {
             if viewport_id == root_id
                 || viewport.viewport_ui_cb.is_none()
                 || viewport.class == egui::ViewportClass::EmbeddedWindow
@@ -339,6 +361,7 @@ pub(super) fn run_ui(
                 .clone()
                 .unwrap_or_else(|| "egui viewport".to_owned());
             if let Some(size) = viewport.builder.inner_size {
+                let size = size * context.zoom_factor();
                 window.resolution.set(size.x, size.y);
             }
             if let Some(visible) = viewport.builder.visible {
@@ -363,13 +386,18 @@ pub(super) fn run_ui(
         }
         let Some(callback) = outputs[0]
             .1
+            .output
             .viewport_output
             .get(&ui.viewport_id)
             .and_then(|viewport| viewport.viewport_ui_cb.clone())
         else {
             outputs.push((
                 *entity,
-                egui::FullOutput::default(),
+                FramePacket {
+                    output: egui::FullOutput::default(),
+                    pixels_per_point: ui.pixels_per_point,
+                    requested_images: HashMap::new(),
+                },
                 EguiPointerState::default(),
             ));
             continue;
@@ -380,38 +408,66 @@ pub(super) fn run_ui(
             egui::ViewportInfo {
                 parent: Some(root_id),
                 native_pixels_per_point: Some(ui.pixels_per_point.max(f32::EPSILON)),
+                focused: Some(ui.focused),
                 ..Default::default()
             },
         );
         let input = make_raw_input(ui, child_viewports);
         let mut pointer = EguiPointerState::default();
-        let output = context.run_ui(input, |ui| {
-            callback(ui);
-            // Capture while this viewport is active; run_ui restores the parent viewport afterward.
-            pointer = EguiPointerState {
-                pointer_over_egui: context.is_pointer_over_egui(),
-                is_using_pointer: context.egui_is_using_pointer(),
-            };
-        });
-        outputs.push((*entity, output, pointer));
+        let packet =
+            run_image_texture_frame(&context, &ui.image_texture_ids, ui.pixels_per_point, || {
+                context.run_ui(input, |ui| {
+                    callback(ui);
+                    // run_ui restores the parent viewport afterward.
+                    pointer = EguiPointerState {
+                        pointer_over_egui: context.is_pointer_over_egui(),
+                        is_using_pointer: context.egui_is_using_pointer(),
+                    };
+                })
+            });
+        outputs.push((*entity, packet, pointer));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut viewport_windows: BTreeMap<_, _> = states
+            .windows
+            .iter()
+            .map(|(entity, ui)| (ui.viewport_id, *entity))
+            .collect();
+        viewport_windows.extend(
+            states
+                .auto_viewports
+                .iter()
+                .map(|(id, entity)| (*id, *entity)),
+        );
+
+        // Root and deferred callbacks can both issue commands for any native viewport.
+        for (_, packet, _) in &outputs {
+            super::viewport_commands::queue_viewport_commands(
+                &mut commands,
+                &packet.output.viewport_output,
+                context.zoom_factor(),
+                |id| viewport_windows.get(&id).copied(),
+            );
+        }
     }
 
     // egui viewports share a texture namespace, so every window renderer must receive all deltas.
     let mut shared_textures = egui::TexturesDelta::default();
-    for (_, output, _) in &mut outputs {
-        shared_textures.append(std::mem::take(&mut output.textures_delta));
+    for (_, packet, _) in &mut outputs {
+        shared_textures.append(std::mem::take(&mut packet.output.textures_delta));
     }
 
     update_texture_snapshot(&mut states.texture_snapshot, &shared_textures);
-    for (entity, mut output, pointer) in outputs {
-        let Some(ui) = states.windows.get(&entity) else {
+    for (entity, mut packet, pointer) in outputs {
+        if !states.windows.contains_key(&entity) {
             continue;
-        };
-        output.textures_delta = shared_textures.clone();
+        }
+        packet.output.textures_delta = shared_textures.clone();
         finish_output(
             entity,
-            output,
-            ui.pixels_per_point,
+            packet,
             pointer,
             &render_states,
             &mut pointer_states,
@@ -456,18 +512,19 @@ pub(super) fn run_camera_ui(
             events: camera_ui.input.take_events(),
             ..Default::default()
         };
-        super::prepare_image_texture_frame(&camera_ui.context);
-        let output = camera_ui.context.run_ui(input, |ctx| (camera_ui.ui)(ctx));
-        update_texture_snapshot(&mut camera_ui.texture_snapshot, &output.textures_delta);
+        let packet = run_image_texture_frame(
+            &camera_ui.context,
+            &camera_ui.image_texture_ids,
+            scale,
+            || camera_ui.context.run_ui(input, |ctx| (camera_ui.ui)(ctx)),
+        );
+        update_texture_snapshot(
+            &mut camera_ui.texture_snapshot,
+            &packet.output.textures_delta,
+        );
         if let Ok(mut pending) = camera_ui.pending_frame.lock() {
-            let packet = FramePacket {
-                output,
-                pixels_per_point: scale,
-            };
             if let Some(previous) = pending.as_mut() {
-                // Preserve incremental texture updates if rendering falls behind UI frames.
-                previous.output.append(packet.output);
-                previous.pixels_per_point = packet.pixels_per_point;
+                previous.append(packet);
             } else {
                 *pending = Some(packet);
             }
@@ -476,7 +533,7 @@ pub(super) fn run_camera_ui(
             entity,
             RenderState {
                 context: camera_ui.context.clone(),
-                viewport_id: egui::ViewportId::ROOT,
+                image_texture_ids: camera_ui.image_texture_ids.clone(),
                 pending_frame: camera_ui.pending_frame.clone(),
                 initial_textures: Arc::new(camera_ui.texture_snapshot.clone()),
                 ime_enabled: Arc::new(AtomicBool::new(false)),

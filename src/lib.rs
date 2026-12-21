@@ -32,7 +32,11 @@ use std::{
 };
 
 mod input;
+mod pointer;
+pub use pointer::{EguiWindowPointerInput, EguiWindowPointerInputs};
 mod ui;
+#[cfg(not(target_arch = "wasm32"))]
+mod viewport_commands;
 #[cfg(target_arch = "wasm32")]
 mod web_canvas_glyphs;
 #[cfg(target_arch = "wasm32")]
@@ -116,26 +120,59 @@ pub fn render_plugin_with_backend(backend: RenderBackend) -> bevy::render::Rende
     }
 }
 
-// All image texture state accesses in a Context must use this stable key across frames.
 const IMAGE_TEXTURE_STATE_ID: &str = "egui-bevy-image-textures";
+type ImageAssetId = bevy::asset::AssetId<bevy::image::Image>;
+type ImageRequests = HashMap<ImageAssetId, Handle<bevy::image::Image>>;
+type ImageTextureIds = Arc<Mutex<HashMap<ImageAssetId, egui::TextureId>>>;
+
 #[derive(Clone, Default)]
 struct ImageTextureState {
-    requested: HashMap<bevy::asset::AssetId<bevy::image::Image>, Handle<bevy::image::Image>>,
-    texture_ids: HashMap<bevy::asset::AssetId<bevy::image::Image>, egui::TextureId>,
+    requested: ImageRequests,
+    texture_ids: HashMap<ImageAssetId, egui::TextureId>,
 }
 
-fn prepare_image_texture_frame(context: &egui::Context) {
+fn run_image_texture_frame(
+    context: &egui::Context,
+    texture_ids: &ImageTextureIds,
+    pixels_per_point: f32,
+    run_ui: impl FnOnce() -> egui::FullOutput,
+) -> FramePacket {
+    let key = egui::Id::unique(IMAGE_TEXTURE_STATE_ID);
+    let texture_ids = texture_ids
+        .lock()
+        .map(|ids| ids.clone())
+        .unwrap_or_default();
     context.data_mut(|data| {
-        data.get_temp_mut_or_default::<ImageTextureState>(egui::Id::unique(IMAGE_TEXTURE_STATE_ID))
-            .requested
-            .clear();
+        data.insert_temp(
+            key,
+            ImageTextureState {
+                texture_ids,
+                ..Default::default()
+            },
+        );
     });
+    let output = run_ui();
+    let requested_images = context.data_mut(|data| {
+        let requested = std::mem::take(
+            &mut data
+                .get_temp_mut_or_default::<ImageTextureState>(key)
+                .requested,
+        );
+        data.remove::<ImageTextureState>(key);
+        requested
+    });
+    FramePacket {
+        output,
+        pixels_per_point,
+        requested_images,
+    }
 }
 
 /// Requests a Bevy image for display in egui and returns its texture ID when ready.
 ///
-/// Call this during each UI frame that displays the image. The root viewport renderer
-/// registers the texture on a subsequent render frame.
+/// Call this during each UI frame that displays the image. The current window or
+/// camera renderer registers it on a subsequent render frame. IDs are local to
+/// that renderer, so request the image inside each viewport that displays it.
 ///
 /// Images use the `Rgba8Unorm` base format and must store sRGB-encoded RGB values.
 /// For a camera render target, use `Rgba8UnormSrgb` as its view format to encode
@@ -196,6 +233,7 @@ pub struct EguiCameraUi {
     context: egui::Context,
     ui: Arc<UiCallback>,
     input: EguiCameraUiInput,
+    image_texture_ids: ImageTextureIds,
     pending_frame: Arc<Mutex<Option<FramePacket>>>,
     texture_snapshot: HashMap<egui::TextureId, Vec<egui::epaint::ImageDelta>>,
 }
@@ -207,6 +245,7 @@ impl EguiCameraUi {
             context: create_context(false),
             ui: Arc::new(ui),
             input: EguiCameraUiInput::default(),
+            image_texture_ids: ImageTextureIds::default(),
             pending_frame: Arc::new(Mutex::new(None)),
             texture_snapshot: HashMap::new(),
         }
@@ -254,30 +293,28 @@ impl EguiBevyPlugin {
         self
     }
 
-    /// Blocks Bevy pointer button state while egui is using the pointer.
+    /// Blocks presses over egui in [`EguiWindowPointerInputs`].
     ///
-    /// This clears `ButtonInput<MouseButton>` within [`EguiBevySet::RunUi`]; it does not filter
-    /// raw mouse button messages. Game systems that need the cleared state must run after `RunUi`.
+    /// For a single window, this also clears Bevy's global `ButtonInput<MouseButton>`
+    /// while egui is using the pointer. Raw mouse button messages remain available.
     pub fn with_pointer_button_input_blocking(mut self, enabled: bool) -> Self {
         self.pointer_button_input_blocking = enabled;
         self
     }
 
-    /// Blocks Bevy scroll input while the pointer is over egui or egui is using the pointer.
+    /// Blocks scroll over egui in [`EguiWindowPointerInputs`].
     ///
-    /// Bevy's accumulated scroll is reset after `InputSystems` in `PreUpdate`, before the fixed loop.
-    /// The `MouseWheel` queue is cleared after egui reads it in [`EguiBevySet::RunUi`]. The pointer
-    /// test uses the most recently processed egui frame, so the first frame entering an area may pass through.
+    /// For a single window, the accumulated scroll is also reset before the
+    /// fixed loop and raw scroll messages are cleared after egui reads them.
     pub fn with_scroll_input_blocking(mut self, enabled: bool) -> Self {
         self.scroll_input_blocking = enabled;
         self
     }
 
-    /// Blocks Bevy touch input while the pointer is over egui.
+    /// Blocks touches that start over egui in [`EguiWindowPointerInputs`].
     ///
-    /// Bevy's `Touches` state is reset after `InputSystems` in `PreUpdate`; the `TouchInput` queue
-    /// is cleared after egui reads it in [`EguiBevySet::RunUi`]. The pointer test uses the most
-    /// recently processed egui frame.
+    /// For a single window, Bevy's global `Touches` and touch messages are also
+    /// cleared while the pointer is over egui, using the most recent UI frame.
     pub fn with_touch_input_blocking(mut self, enabled: bool) -> Self {
         self.touch_input_blocking = enabled;
         self
@@ -308,6 +345,8 @@ pub enum ViewportDisplayMode {
 ///
 /// The Context-wide embed setting is restored after registering the viewport. On WebAssembly,
 /// viewports are always embedded because separate native windows are unavailable.
+/// Native Bevy windows handle `ViewportCommand::Title`, `ViewportCommand::InnerSize`,
+/// and `ViewportCommand::Focus`.
 pub fn show_viewport_deferred_with_mode(
     context: &egui::Context,
     viewport_id: egui::ViewportId,
@@ -425,6 +464,9 @@ struct UiState {
     events: Vec<egui::Event>,
     pending_clipboard_read: Option<bevy::clipboard::ClipboardRead>,
     cursor: Option<egui::Pos2>,
+    last_mouse_cursor: Option<egui::Pos2>,
+    image_texture_ids: ImageTextureIds,
+    focused: bool,
     active_touches: BTreeSet<u64>,
     pointer_touch_id: Option<u64>,
     size_in_pixels: [u32; 2],
@@ -434,12 +476,22 @@ struct UiState {
 struct FramePacket {
     output: egui::FullOutput,
     pixels_per_point: f32,
+    requested_images: ImageRequests,
+}
+
+impl FramePacket {
+    fn append(&mut self, newer: Self) {
+        // Keep incremental managed texture deltas, with the latest shapes and image requests.
+        self.output.append(newer.output);
+        self.pixels_per_point = newer.pixels_per_point;
+        self.requested_images = newer.requested_images;
+    }
 }
 
 #[derive(Clone)]
 struct RenderState {
     context: egui::Context,
-    viewport_id: egui::ViewportId,
+    image_texture_ids: ImageTextureIds,
     pending_frame: Arc<Mutex<Option<FramePacket>>>,
     initial_textures: Arc<HashMap<egui::TextureId, Vec<egui::epaint::ImageDelta>>>,
     ime_enabled: Arc<AtomicBool>,
@@ -516,6 +568,7 @@ impl Plugin for EguiBevyPlugin {
         app.init_resource::<Clipboard>()
             .insert_resource(EguiPointerState::default())
             .insert_resource(EguiWindowPointerStates::default())
+            .init_resource::<EguiWindowPointerInputs>()
             .insert_resource(InputBlockingSettings {
                 pointer_button: self.pointer_button_input_blocking,
                 scroll: self.scroll_input_blocking,
@@ -544,6 +597,7 @@ impl Plugin for EguiBevyPlugin {
                 input::collect_input,
                 ui::run_ui,
                 ui::run_camera_ui,
+                pointer::route_window_pointer_input,
                 input::block_pointer_input,
             )
                 .chain()
@@ -600,7 +654,7 @@ struct RegisteredImageTexture {
 #[derive(Default)]
 struct WindowRenderCache {
     renderer: Option<Renderer>,
-    image_textures: HashMap<bevy::asset::AssetId<bevy::image::Image>, RegisteredImageTexture>,
+    image_textures: HashMap<ImageAssetId, RegisteredImageTexture>,
     paint_jobs: Option<Vec<egui::ClippedPrimitive>>,
     pixels_per_point: f32,
 }
@@ -627,32 +681,38 @@ fn render_egui(
     });
 
     let (target, camera, main_entity) = view.into_inner();
-    let (target_entity, state) = match camera.target.as_ref() {
+    let (target_entity, state, image_size) = match camera.target.as_ref() {
         Some(NormalizedRenderTarget::Window(window)) => {
             let entity = window.entity();
             let Some(state) = render_states.0.get(&entity) else {
                 return;
             };
-            (entity, state)
+            (entity, state, None)
         }
         Some(NormalizedRenderTarget::Image(_)) => {
             let entity = main_entity.id();
             let Some(state) = camera_render_states.0.get(&entity) else {
                 return;
             };
-            (entity, state)
+            let Some(size) = camera.physical_target_size else {
+                return;
+            };
+            (entity, state, Some([size.x, size.y]))
         }
         _ => return,
-    };
-    let Some(target_size) = camera.physical_target_size else {
-        return;
     };
     let Some(format) = target.out_texture_view_format() else {
         return;
     };
-    let Some(attachment) = target.out_texture_color_attachment(None) else {
+    let Some(output_view) = target.out_texture() else {
         return;
     };
+    let size_in_pixels = image_size.unwrap_or_else(|| {
+        // During a window resize, the swapchain can get its new size before the camera.
+        // egui's viewport and scissor must fit the texture used for this frame.
+        let size = output_view.texture().size();
+        [size.width, size.height]
+    });
     let mut packet = state
         .pending_frame
         .lock()
@@ -672,71 +732,59 @@ fn render_egui(
             }
             renderer
         });
-        if state.viewport_id == egui::ViewportId::ROOT {
-            let requested = state.context.data_mut(|data| {
-                let image_state = data.get_temp_mut_or_default::<ImageTextureState>(
-                    egui::Id::unique(IMAGE_TEXTURE_STATE_ID),
-                );
-                // Shared viewport render callbacks may revisit ROOT within this UI frame. Keep
-                // requests until the next UI frame resets them so every ROOT pass sees the same set.
-                image_state.requested.clone()
-            });
-            let mut texture_ids = HashMap::new();
-            for (image_id, _) in &requested {
-                if let Some(image) = gpu_images.get(*image_id)
-                    && image.texture_descriptor.format == TextureFormat::Rgba8Unorm
+        let requested = &packet.requested_images;
+        let mut texture_ids = HashMap::new();
+        for image_id in requested.keys() {
+            if let Some(image) = gpu_images.get(*image_id)
+                && image.texture_descriptor.format == TextureFormat::Rgba8Unorm
+            {
+                let source_view = image.texture_view.id();
+                let previous = cache.image_textures.get(image_id);
+                if let Some(previous) = previous
+                    && previous.source_view == source_view
                 {
-                    let source_view = image.texture_view.id();
-                    let previous = cache.image_textures.get(image_id);
-                    if let Some(previous) = previous
-                        && previous.source_view == source_view
-                    {
-                        texture_ids.insert(*image_id, previous.id);
-                        continue;
-                    }
-
-                    // Bevy can render through an sRGB view. egui expects the encoded bytes.
-                    let unorm_view = image.view_format().is_srgb().then(|| {
-                        image.texture.create_view(&TextureViewDescriptor {
-                            format: Some(TextureFormat::Rgba8Unorm),
-                            ..Default::default()
-                        })
-                    });
-                    let view = unorm_view.as_ref().unwrap_or(&image.texture_view);
-                    let id = if let Some(previous) = previous {
-                        renderer.update_egui_texture_from_wgpu_texture(
-                            device,
-                            view,
-                            FilterMode::Linear,
-                            previous.id,
-                        );
-                        previous.id
-                    } else {
-                        renderer.register_native_texture(device, view, FilterMode::Linear)
-                    };
-                    cache
-                        .image_textures
-                        .insert(*image_id, RegisteredImageTexture { id, source_view });
-                    texture_ids.insert(*image_id, id);
-                } else if let Some(previous) = cache.image_textures.get(image_id) {
-                    // Keep a previously registered image alive while its asset is temporarily unavailable.
                     texture_ids.insert(*image_id, previous.id);
+                    continue;
                 }
-            }
-            cache.image_textures.retain(|image_id, texture| {
-                if requested.contains_key(image_id) {
-                    true
+
+                // Bevy can render through an sRGB view. egui expects the encoded bytes.
+                let unorm_view = image.view_format().is_srgb().then(|| {
+                    image.texture.create_view(&TextureViewDescriptor {
+                        format: Some(TextureFormat::Rgba8Unorm),
+                        ..Default::default()
+                    })
+                });
+                let view = unorm_view.as_ref().unwrap_or(&image.texture_view);
+                let id = if let Some(previous) = previous {
+                    renderer.update_egui_texture_from_wgpu_texture(
+                        device,
+                        view,
+                        FilterMode::Linear,
+                        previous.id,
+                    );
+                    previous.id
                 } else {
-                    renderer.free_texture(&texture.id);
-                    false
-                }
-            });
-            state.context.data_mut(|data| {
-                data.get_temp_mut_or_default::<ImageTextureState>(egui::Id::unique(
-                    IMAGE_TEXTURE_STATE_ID,
-                ))
-                .texture_ids = texture_ids;
-            });
+                    renderer.register_native_texture(device, view, FilterMode::Linear)
+                };
+                cache
+                    .image_textures
+                    .insert(*image_id, RegisteredImageTexture { id, source_view });
+                texture_ids.insert(*image_id, id);
+            } else if let Some(previous) = cache.image_textures.get(image_id) {
+                // Keep a previously registered image alive while its asset is temporarily unavailable.
+                texture_ids.insert(*image_id, previous.id);
+            }
+        }
+        cache.image_textures.retain(|image_id, texture| {
+            if requested.contains_key(image_id) {
+                true
+            } else {
+                renderer.free_texture(&texture.id);
+                false
+            }
+        });
+        if let Ok(mut ids) = state.image_texture_ids.lock() {
+            *ids = texture_ids;
         }
         for (id, deltas) in packet.output.textures_delta.set.drain() {
             for delta in deltas {
@@ -757,7 +805,7 @@ fn render_egui(
         return;
     };
     let screen = ScreenDescriptor {
-        size_in_pixels: [target_size.x, target_size.y],
+        size_in_pixels,
         pixels_per_point: cache.pixels_per_point,
     };
     let device = render_device.wgpu_device();
@@ -773,6 +821,9 @@ fn render_egui(
         render_context.add_command_buffer(buffer);
     }
 
+    let Some(attachment) = target.out_texture_color_attachment(None) else {
+        return;
+    };
     let descriptor = RenderPassDescriptor {
         label: Some("egui-bevy overlay"),
         color_attachments: &[Some(attachment)],
@@ -792,5 +843,48 @@ fn render_egui(
         for id in packet.output.textures_delta.free.drain() {
             renderer.free_texture(&id);
         }
+    }
+}
+
+#[cfg(test)]
+mod image_texture_tests {
+    use super::*;
+
+    #[test]
+    fn shared_viewports_read_ids_and_queue_images_for_their_renderer() {
+        let context = egui::Context::default();
+        let root_ids = ImageTextureIds::default();
+        let deferred_ids = ImageTextureIds::default();
+        let assets = Assets::<Image>::default();
+        let shared = assets.reserve_handle();
+        let deferred_only = assets.reserve_handle();
+        root_ids
+            .lock()
+            .unwrap()
+            .insert(shared.id(), egui::TextureId::User(0));
+        deferred_ids
+            .lock()
+            .unwrap()
+            .insert(shared.id(), egui::TextureId::User(5));
+
+        let root = run_image_texture_frame(&context, &root_ids, 1.0, || {
+            assert_eq!(
+                request_image_texture(&context, &shared),
+                Some(egui::TextureId::User(0))
+            );
+            egui::FullOutput::default()
+        });
+        let deferred = run_image_texture_frame(&context, &deferred_ids, 1.0, || {
+            assert_eq!(
+                request_image_texture(&context, &shared),
+                Some(egui::TextureId::User(5))
+            );
+            assert_eq!(request_image_texture(&context, &deferred_only), None);
+            egui::FullOutput::default()
+        });
+        assert_eq!(root.requested_images.len(), 1);
+        assert!(root.requested_images.contains_key(&shared.id()));
+        assert_eq!(deferred.requested_images.len(), 2);
+        assert!(deferred.requested_images.contains_key(&deferred_only.id()));
     }
 }
