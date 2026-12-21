@@ -12,6 +12,13 @@ A small integration between egui and Bevy.
 
 [IQPush](https://rustbasic.github.io/iqpush/) is a Sokoban-style game built with egui-bevy. [Play the live demo](https://rustbasic.github.io/iqpush/) | [GitHub project](https://github.com/rustbasic/iqpush).
 
+## What's new in 0.5.1
+
+- Use `EguiWindowPointerInputs` to read mouse and touch input filtered by egui for each Bevy window. Multi-window apps that relied on filtering Bevy's global pointer input should switch to this resource.
+- Display Bevy images in native deferred viewports with `request_image_texture()`.
+- Set a native viewport's title or size and request focus using egui's viewport commands.
+- Fixed a rendering error when resizing a native viewport to a smaller size.
+
 ## What's new in 0.5.0
 
 - Use `show_viewport_deferred_with_mode()` to choose an embedded viewport inside its parent or a deferred viewport in a native Bevy window. On WebAssembly, deferred viewports are embedded.
@@ -22,6 +29,7 @@ A small integration between egui and Bevy.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
+| 0.5.1 | 0.38.1 | ^0.20.0 |
 | 0.5.0 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
@@ -46,7 +54,9 @@ app.add_plugins(EguiBevyPlugin::new(|ctx| {
 
 By default, each Bevy window gets an independent egui context and UI frame. The callback runs on Bevy's main thread. The plugin forwards window-specific pointer, keyboard, DPI, and IME input, as well as clipboard copy, cut, and paste, then composites egui over the window's Core2d or Core3d view. Shared egui state across windows is also available through shared deferred viewports, described below. Each Bevy window supports one egui overlay; multiple camera views in one window are not supported. On WebAssembly, browser DOM text input is connected to the primary window only. The integration has been tested on Windows and WebAssembly; other platforms have not yet been tested.
 
-Pointer button, scroll, and touch blocking are enabled by default and can be controlled independently with `.with_pointer_button_input_blocking(false)`, `.with_scroll_input_blocking(false)`, and `.with_touch_input_blocking(false)`. While egui is using the pointer, the plugin clears Bevy's `ButtonInput<MouseButton>` in `EguiBevySet::RunUi`; button blocking does not filter raw mouse messages. When the pointer is over egui, scroll blocking resets `AccumulatedMouseScroll` after Bevy's `InputSystems` in `PreUpdate`, before the fixed main loop, and clears the `MouseWheel` queue after egui reads it. Touch blocking resets Bevy's `Touches` state after `InputSystems` and clears the `TouchInput` queue after egui reads it. The pointer-over test uses the most recently processed egui frame, so input may pass through on the first frame entering an egui area. Clearing message queues affects every Bevy reader of that message type; readers that run before `EguiBevySet::RunUi` may already have consumed the messages.
+Read `EguiWindowPointerInputs::get(window_entity)` after `EguiBevySet::RunUi` to receive the mouse buttons, mouse motion, wheel events, and touch events that egui did not capture in that window. A drag or touch that starts in the scene keeps receiving movement and release when it crosses an egui panel. Use `with_pointer_button_input_blocking(false)`, `with_scroll_input_blocking(false)`, or `with_touch_input_blocking(false)` to disable the corresponding filter.
+
+For a single Bevy window, the plugin also filters Bevy's global `ButtonInput<MouseButton>`, `AccumulatedMouseScroll`, and `Touches`. It clears the raw wheel and touch queues after egui reads them. With multiple Bevy windows, those global inputs and raw queues remain available. Use `EguiWindowPointerInputs` for filtering by window.
 
 ### Shared egui viewports
 
@@ -76,7 +86,9 @@ commands.spawn((Window::default(), EguiViewport(inspector)));
 
 The primary window is the root viewport. Existing secondary Bevy windows are associated with deferred child viewports only when marked with `EguiViewport`; on native platforms, the plugin creates a Bevy window and camera for each unmapped deferred viewport.
 
-Use `show_viewport_deferred_with_mode` with `ViewportDisplayMode::Embedded` to display a viewport inside its parent. The multi-viewport example shows the same scene in both display modes. Its Image target option displays a Bevy camera image in an embedded viewport through `request_image_texture` and draws a contained egui window with `show_window_in_ui`.
+Use `show_viewport_deferred_with_mode` with `ViewportDisplayMode::Embedded` to display a viewport inside its parent. Native windows handle egui's `ViewportCommand::Title`, `InnerSize`, and `Focus`. Use `ctx.send_viewport_cmd()` for the current window or `ctx.send_viewport_cmd_to()` with a viewport ID to address another window.
+
+Call `request_image_texture` inside any viewport that displays a Bevy image. Each native viewport registers its own texture ID. The multi-viewport example displays the same camera image in an embedded Image target and in the Deferred Viewport's **Camera preview**.
 
 `examples/windows-overlay` demonstrates a 2D scene with egui. `examples/multi-window` demonstrates independent egui contexts in multiple native Bevy windows (the browser version uses one canvas). `examples/multi-viewport` demonstrates an existing Bevy window mapped with `EguiViewport`, deferred windows created by the plugin, and interactive Image targets embedded in the root viewport. `examples/split-screen` compares one rotating 3D scene through two adjustable camera viewports in one Bevy window. Its left and right camera-control windows can be moved freely and are not confined to their corresponding viewports. Both windows share a single egui context and input; they are not independent camera-specific UIs. `examples/windows-3d-overlay` demonstrates a rotating 3D cube with interactive egui controls on Windows.
 `examples/wasm-3d-overlay` is the WebGPU-only browser version. It is intended for GitHub Pages and requires a browser with WebGPU support; it does not include a WebGL2 fallback.
