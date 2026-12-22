@@ -22,20 +22,29 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+fn screen_rect(size_in_pixels: [u32; 2], pixels_per_point: f32) -> Option<egui::Rect> {
+    if size_in_pixels.contains(&0) {
+        // Minimized windows can report zero size. Leave the rect unset so egui
+        // reuses this viewport's last rect and keeps its window layout.
+        return None;
+    }
+    let scale = pixels_per_point.max(f32::EPSILON);
+    let logical_size = egui::vec2(
+        size_in_pixels[0] as f32 / scale,
+        size_in_pixels[1] as f32 / scale,
+    );
+    Some(egui::Rect::from_min_size(egui::Pos2::ZERO, logical_size))
+}
+
 fn make_raw_input(
     ui: &mut UiState,
     viewports: egui::ViewportIdMap<egui::ViewportInfo>,
 ) -> egui::RawInput {
-    let scale = ui.pixels_per_point.max(f32::EPSILON);
-    let logical_size = egui::vec2(
-        ui.size_in_pixels[0] as f32 / scale,
-        ui.size_in_pixels[1] as f32 / scale,
-    );
     egui::RawInput {
         viewport_id: ui.viewport_id,
         focused: ui.focused,
         viewports,
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, logical_size)),
+        screen_rect: screen_rect(ui.size_in_pixels, ui.pixels_per_point),
         events: std::mem::take(&mut ui.events),
         ..Default::default()
     }
@@ -505,10 +514,7 @@ pub(super) fn run_camera_ui(
         let input = egui::RawInput {
             viewport_id: egui::ViewportId::ROOT,
             viewports,
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(size.x as f32 / scale, size.y as f32 / scale),
-            )),
+            screen_rect: screen_rect(size.to_array(), scale),
             events: camera_ui.input.take_events(),
             ..Default::default()
         };
@@ -553,5 +559,72 @@ pub(super) fn cleanup_auto_viewport_cameras(
         if windows.get(auto_camera.0).is_err() {
             commands.entity(camera).despawn();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::screen_rect;
+
+    #[test]
+    fn minimized_viewports_keep_egui_window_sizes() {
+        let context = egui::Context::default();
+        context.set_embed_viewports(false);
+        let root = egui::ViewportId::ROOT;
+        let deferred = egui::ViewportId::from_hash_of("deferred");
+        let run_viewport = |viewport_id, size| {
+            let mut input = egui::RawInput {
+                viewport_id,
+                screen_rect: screen_rect(size, 1.0),
+                ..Default::default()
+            };
+            if viewport_id == deferred {
+                input.viewports.insert(
+                    deferred,
+                    egui::ViewportInfo {
+                        parent: Some(root),
+                        ..Default::default()
+                    },
+                );
+            }
+            let mut menu_size = egui::Vec2::ZERO;
+            let output = context.run_ui(input, |ui| {
+                let title = if viewport_id == root {
+                    ui.ctx().show_viewport_deferred(
+                        deferred,
+                        egui::ViewportBuilder::default(),
+                        |_, _| {},
+                    );
+                    "Root menu"
+                } else {
+                    "Deferred menu"
+                };
+                let menu = egui::Window::new(title)
+                    .default_size([340.0, 220.0])
+                    .show(ui.ctx(), |ui| ui.label("Menu item"))
+                    .expect("menu is visible");
+                menu_size = menu.response.rect.size();
+            });
+            output.drop_without_applying_deltas();
+            menu_size
+        };
+
+        let run_frame = |root_size, deferred_size| {
+            let root_menu = run_viewport(root, root_size);
+            let deferred_menu = run_viewport(deferred, deferred_size);
+            (root_menu, deferred_menu)
+        };
+        let root_size = [800, 600];
+        let deferred_size = [280, 240];
+        run_frame(root_size, deferred_size);
+        let original_sizes = run_frame(root_size, deferred_size);
+        assert!(original_sizes.0.x > original_sizes.1.x);
+        assert_eq!(run_frame([0, 0], deferred_size), original_sizes);
+        assert_eq!(run_frame(root_size, [0, 0]), original_sizes);
+        assert_eq!(run_frame([0, 600], [280, 0]), original_sizes);
+        assert_eq!(run_frame(root_size, deferred_size), original_sizes);
+        let resized = run_frame([200, 160], deferred_size);
+        assert!(resized.0.x < original_sizes.0.x);
+        assert_eq!(resized.1, original_sizes.1);
     }
 }

@@ -1,0 +1,28 @@
+# Changelog
+
+## [0.5.3]
+
+- Preserve egui window sizes when minimizing and restoring native viewports.
+- Updated the dependency lockfiles to `pin-project-lite` 0.2.19 and `serde`, `serde_core`, and `serde_derive` 1.0.230.
+
+## [0.5.2]
+
+- Fixed a crash when minimizing the root window or a deferred viewport on Windows with DX12.
+
+## [0.5.1]
+
+- Use `EguiWindowPointerInputs` to read mouse and touch input filtered by egui for each Bevy window. Multi-window apps that relied on filtering Bevy's global pointer input should switch to this resource.
+- Display Bevy images in native deferred viewports with `request_image_texture()`.
+- Set a native viewport's title or size and request focus using egui's viewport commands.
+- Fixed a rendering error when resizing a native viewport to a smaller size.
+
+## [0.5.0]
+
+- Use `show_viewport_deferred_with_mode()` to choose an embedded viewport inside its parent or a deferred viewport in a native Bevy window. On WebAssembly, deferred viewports are embedded.
+- Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
+- The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
+
+[0.5.3]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.3
+[0.5.2]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.2
+[0.5.1]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.1
+[0.5.0]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.0
