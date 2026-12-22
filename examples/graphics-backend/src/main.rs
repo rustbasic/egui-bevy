@@ -10,7 +10,7 @@ mod scene_material;
 #[cfg(not(target_arch = "wasm32"))]
 use bevy::input::mouse::{MouseButton, MouseScrollUnit};
 #[cfg(not(target_arch = "wasm32"))]
-use egui_bevy::{EguiBevyGlPbrPlugin, EguiBevySet, EguiViewport, EguiWindowPointerInputs};
+use egui_bevy::{EguiBevySet, EguiViewport, EguiWindowPointerInputs};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     process::Command,
@@ -150,7 +150,7 @@ fn run_app(backend: RenderBackend, #[cfg(not(target_arch = "wasm32"))] use_pbr: 
     let mut app = App::new();
     app.add_plugins(plugins);
     #[cfg(not(target_arch = "wasm32"))]
-    app.add_plugins((EguiBevyGlPbrPlugin, scene_material::plugin))
+    app.add_plugins(scene_material::plugin)
         .insert_resource(UsePbr(use_pbr));
     app.add_plugins(plugin)
         .add_systems(Startup, (disable_gpu_clustering, setup).chain());

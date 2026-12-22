@@ -1,9 +1,15 @@
 use bevy::{
     asset::AssetTrackingSystems,
-    ecs::schedule::common_conditions::resource_exists,
+    ecs::{
+        component::ComponentId,
+        query::{QueryBuilder, QueryState},
+        reflect::{AppTypeRegistry, ReflectComponent},
+        schedule::common_conditions::resource_exists,
+        world::FilteredEntityMut,
+    },
     log::tracing::{Dispatch, dispatcher},
-    pbr::ScreenSpaceAmbientOcclusion,
     prelude::*,
+    reflect::ReflectMut,
     render::{
         RenderApp,
         renderer::{RenderAdapterInfo, RenderDevice},
@@ -14,14 +20,32 @@ use bevy::{
 
 const SHADOW_SHADER: &str = "embedded://bevy_pbr/render/shadow_sampling.wesl";
 const SSAO_SHADER: &str = "embedded://bevy_pbr/ssao/preprocess_depth.wesl";
+const POINT_LIGHT_TYPE: &str = "bevy_light::point_light::PointLight";
+const SSAO_TYPE: &str = "bevy_pbr::ssao::ScreenSpaceAmbientOcclusion";
 
 /// Keeps Bevy PBR usable on native GL adapters with limited shadow or depth sampling support.
 ///
-/// Enable the `gl-pbr` Cargo feature and add this after Bevy's default plugins.
-/// It probes the active GL device and disables only the effects with unsupported shaders.
+/// [`crate::EguiBevyPlugin`] installs this compatibility handling automatically. With the
+/// `gl-pbr` feature, this plugin can also be added after Bevy's default plugins on its own.
+#[cfg(feature = "gl-pbr")]
 pub struct EguiBevyGlPbrPlugin;
 
+#[cfg(feature = "gl-pbr")]
 impl Plugin for EguiBevyGlPbrPlugin {
+    fn build(&self, app: &mut App) {
+        install(app);
+    }
+}
+
+pub(crate) fn install(app: &mut App) {
+    if !app.is_plugin_added::<GlPbrCompatibilityPlugin>() {
+        app.add_plugins(GlPbrCompatibilityPlugin);
+    }
+}
+
+struct GlPbrCompatibilityPlugin;
+
+impl Plugin for GlPbrCompatibilityPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             PreUpdate,
@@ -55,28 +79,32 @@ impl Plugin for EguiBevyGlPbrPlugin {
             return;
         };
         let device = render_world.resource::<RenderDevice>().wgpu_device();
-        let unsupported = UnsupportedGlEffects {
-            point_shadows: !supports_point_shadow_sampling(device),
-            // Bevy's SSAO depth pass needs five storage textures.
-            ssao: device.limits().max_storage_textures_per_shader_stage >= 5
-                && !supports_depth_gather_offset(device),
-        };
+        let disable_point_shadows = !supports_point_shadow_sampling(device);
+        // Bevy's SSAO depth pass needs five storage textures.
+        let disable_ssao = device.limits().max_storage_textures_per_shader_stage >= 5
+            && !supports_depth_gather_offset(device);
         let mut fallbacks = Vec::new();
-        if unsupported.point_shadows {
+        if disable_point_shadows {
             fallbacks.push(ShaderFallback {
                 shader: shadow_shader,
                 update: without_point_shadows,
             });
         }
-        if unsupported.ssao {
+        if disable_ssao {
             fallbacks.push(ShaderFallback {
                 shader: assets.load(SSAO_SHADER),
                 update: without_ssao_depth_gather,
             });
         }
         if !fallbacks.is_empty() {
-            app.insert_resource(GlShaderFallbacks(fallbacks))
-                .insert_resource(unsupported);
+            app.insert_resource(GlShaderFallbacks(fallbacks));
+            #[cfg(feature = "gl-pbr")]
+            app.register_type::<bevy::light::PointLight>()
+                .register_type::<bevy::pbr::ScreenSpaceAmbientOcclusion>();
+
+            let effects =
+                UnsupportedGlEffects::new(app.world_mut(), disable_point_shadows, disable_ssao);
+            app.insert_resource(effects);
         }
     }
 }
@@ -91,30 +119,74 @@ struct GlShaderFallbacks(Vec<ShaderFallback>);
 
 #[derive(Resource)]
 struct UnsupportedGlEffects {
-    point_shadows: bool,
-    ssao: bool,
+    point_lights: Option<(
+        ReflectComponent,
+        QueryState<FilteredEntityMut<'static, 'static>>,
+    )>,
+    ssao_views: Option<(ComponentId, QueryState<Entity>)>,
 }
 
-fn disable_unsupported_effects(
-    mut commands: Commands,
-    unsupported: Res<UnsupportedGlEffects>,
-    mut point_lights: Query<&mut PointLight, Changed<PointLight>>,
-    ssao_views: Query<Entity, Added<ScreenSpaceAmbientOcclusion>>,
-) {
-    if unsupported.point_shadows {
-        for mut light in &mut point_lights {
-            if light.shadow_maps_enabled {
-                light.shadow_maps_enabled = false;
+impl UnsupportedGlEffects {
+    fn new(world: &mut World, disable_point_shadows: bool, disable_ssao: bool) -> Self {
+        // Use Bevy's reflected components without pulling PBR into 2D applications.
+        let point_lights = if disable_point_shadows {
+            reflected_component(world, POINT_LIGHT_TYPE).map(|(id, component)| {
+                let lights = QueryBuilder::<FilteredEntityMut>::new(world)
+                    .mut_id(id)
+                    .build();
+                (component, lights)
+            })
+        } else {
+            None
+        };
+        let ssao_views = if disable_ssao {
+            reflected_component(world, SSAO_TYPE)
+                .map(|(id, _)| (id, QueryBuilder::<Entity>::new(world).with_id(id).build()))
+        } else {
+            None
+        };
+        Self {
+            point_lights,
+            ssao_views,
+        }
+    }
+}
+
+fn reflected_component(world: &mut World, path: &str) -> Option<(ComponentId, ReflectComponent)> {
+    let component = world
+        .get_resource::<AppTypeRegistry>()?
+        .read()
+        .get_with_type_path(path)?
+        .data::<ReflectComponent>()?
+        .clone();
+    let id = component.register_component(world);
+    Some((id, component))
+}
+
+fn disable_unsupported_effects(world: &mut World) {
+    world.resource_scope(|world, mut unsupported: Mut<UnsupportedGlEffects>| {
+        if let Some((component, lights)) = &mut unsupported.point_lights {
+            for entity in lights.iter_mut(world) {
+                let Some(mut shadows_enabled) = component.reflect_mut(entity).and_then(|light| {
+                    light.filter_map_unchanged(|light| match light.reflect_mut() {
+                        ReflectMut::Struct(light) => light
+                            .field_mut("shadow_maps_enabled")?
+                            .try_downcast_mut::<bool>(),
+                        _ => None,
+                    })
+                }) else {
+                    continue;
+                };
+                shadows_enabled.set_if_neq(false);
             }
         }
-    }
-    if unsupported.ssao {
-        for entity in &ssao_views {
-            commands
-                .entity(entity)
-                .remove::<ScreenSpaceAmbientOcclusion>();
+        if let Some((id, views)) = &mut unsupported.ssao_views {
+            let entities: Vec<_> = views.iter(world).collect();
+            for entity in entities {
+                world.entity_mut(entity).remove_by_id(*id);
+            }
         }
-    }
+    });
 }
 
 fn apply_shader_fallbacks(
@@ -249,4 +321,52 @@ fn supports_depth_gather_offset(device: &wgpu::Device) -> bool {
             cache: None,
         });
     })
+}
+
+#[cfg(all(test, feature = "gl-pbr"))]
+mod tests {
+    use super::*;
+    use bevy::{light::PointLight, pbr::ScreenSpaceAmbientOcclusion};
+
+    #[test]
+    fn automatic_and_explicit_plugins_share_the_same_installation() {
+        let mut app = App::new();
+
+        install(&mut app);
+        app.add_plugins(EguiBevyGlPbrPlugin);
+
+        assert!(app.is_plugin_added::<GlPbrCompatibilityPlugin>());
+    }
+
+    #[test]
+    fn reflected_gl_fallbacks_disable_only_the_requested_effects() {
+        let mut app = App::new();
+        app.register_type::<PointLight>()
+            .register_type::<ScreenSpaceAmbientOcclusion>();
+        let world = app.world_mut();
+        let light = world
+            .spawn(PointLight {
+                shadow_maps_enabled: true,
+                ..default()
+            })
+            .id();
+        let camera = world.spawn(ScreenSpaceAmbientOcclusion::default()).id();
+
+        let effects = UnsupportedGlEffects::new(world, false, true);
+        world.insert_resource(effects);
+        disable_unsupported_effects(world);
+
+        assert!(world.get::<PointLight>(light).unwrap().shadow_maps_enabled);
+        assert!(world.get::<ScreenSpaceAmbientOcclusion>(camera).is_none());
+
+        world
+            .entity_mut(camera)
+            .insert(ScreenSpaceAmbientOcclusion::default());
+        let effects = UnsupportedGlEffects::new(world, true, false);
+        world.insert_resource(effects);
+        disable_unsupported_effects(world);
+
+        assert!(!world.get::<PointLight>(light).unwrap().shadow_maps_enabled);
+        assert!(world.get::<ScreenSpaceAmbientOcclusion>(camera).is_some());
+    }
 }

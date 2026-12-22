@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.5]
+
+- Apply Bevy PBR compatibility automatically on native GL when using `EguiBevyPlugin`. Check point-light shadow sampling and SSAO depth gathering separately and fall back for unsupported effects. This fixes SSAO startup failures on affected adapters.
+
 ## [0.5.4]
 
 - Add optional native GL compatibility for Bevy PBR. `EguiBevyGlPbrPlugin` checks shader support and disables point-light shadows and SSAO independently when required.
@@ -29,6 +33,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.5]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.5
 [0.5.4]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.4
 [0.5.3]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.3
 [0.5.2]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.2

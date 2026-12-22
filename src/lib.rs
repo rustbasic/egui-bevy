@@ -31,7 +31,7 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicBool},
 };
 
-#[cfg(all(feature = "gl-pbr", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 mod gl_pbr;
 #[cfg(all(feature = "gl-pbr", not(target_arch = "wasm32")))]
 pub use gl_pbr::EguiBevyGlPbrPlugin;
@@ -575,6 +575,9 @@ impl ExtractResource<RenderApp> for CameraRenderStates {
 
 impl Plugin for EguiBevyPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(not(target_arch = "wasm32"))]
+        gl_pbr::install(app);
+
         app.insert_resource(RenderErrorHandler(recover_device_lost));
         app.init_resource::<Clipboard>()
             .insert_resource(EguiPointerState::default())
