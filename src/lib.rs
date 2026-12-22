@@ -35,14 +35,14 @@ use std::{
 mod gl_pbr;
 #[cfg(all(feature = "gl-pbr", not(target_arch = "wasm32")))]
 pub use gl_pbr::EguiBevyGlPbrPlugin;
-#[cfg(not(target_arch = "wasm32"))]
-mod gl_log;
-#[cfg(not(target_arch = "wasm32"))]
-pub use gl_log::gl_shadow_view_log_layer;
 mod image_target;
 mod input;
 mod pointer;
 pub use pointer::{EguiWindowPointerInput, EguiWindowPointerInputs};
+#[cfg(not(target_arch = "wasm32"))]
+mod render_log;
+#[cfg(not(target_arch = "wasm32"))]
+pub use render_log::{gl_shadow_view_log_layer, render_log_layer};
 mod ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod viewport_commands;

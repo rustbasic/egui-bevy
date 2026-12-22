@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.5.0–0.5.6 | 0.38.1 | ^0.20.0 |
+| 0.5.0–0.5.7 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
@@ -38,7 +38,7 @@ Configure the graphics backend through Bevy's `RenderPlugin` before adding `Egui
 
 For Bevy PBR scenes on native GL, `EguiBevyPlugin` checks the active device and disables point-light shadows and SSAO individually when their shaders are unsupported. The `gl-pbr` feature also exposes `EguiBevyGlPbrPlugin` for applications that use the compatibility handling independently.
 
-To show the recurring GL shadow texture view diagnostics once per message in the console, set `fmt_layer: egui_bevy::gl_shadow_view_log_layer` on Bevy's `LogPlugin` when configuring `DefaultPlugins`.
+Set `fmt_layer: egui_bevy::render_log_layer` on Bevy's `LogPlugin` to show each recurring GL shadow texture view diagnostic and each egui sRGB framebuffer warning once per run. The `gl_shadow_view_log_layer` name remains available for existing applications.
 
 On native GL devices without alternate texture view formats, `EguiBevyPlugin` uses an sRGB base texture for `Rgba8Unorm` camera image targets configured with an `Rgba8UnormSrgb` view. `request_image_texture()` preserves the preview's sRGB colors on those devices.
 
