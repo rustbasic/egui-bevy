@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.6]
+
+- Fix crashes when opening an embedded sRGB camera preview on native GL devices without alternate texture view formats. Preserve the preview's sRGB colors when displaying it in egui.
+- Add `gl_shadow_view_log_layer` for Bevy's `LogPlugin` to deduplicate the two recurring wgpu GL shadow texture view diagnostics in the console.
+
 ## [0.5.5]
 
 - Apply Bevy PBR compatibility automatically on native GL when using `EguiBevyPlugin`. Check point-light shadow sampling and SSAO depth gathering separately and fall back for unsupported effects. This fixes SSAO startup failures on affected adapters.
@@ -33,6 +38,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.6]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.6
 [0.5.5]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.5
 [0.5.4]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.4
 [0.5.3]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.3

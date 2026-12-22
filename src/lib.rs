@@ -35,6 +35,11 @@ use std::{
 mod gl_pbr;
 #[cfg(all(feature = "gl-pbr", not(target_arch = "wasm32")))]
 pub use gl_pbr::EguiBevyGlPbrPlugin;
+#[cfg(not(target_arch = "wasm32"))]
+mod gl_log;
+#[cfg(not(target_arch = "wasm32"))]
+pub use gl_log::gl_shadow_view_log_layer;
+mod image_target;
 mod input;
 mod pointer;
 pub use pointer::{EguiWindowPointerInput, EguiWindowPointerInputs};
@@ -185,10 +190,10 @@ fn run_image_texture_frame(
 /// camera renderer registers it on a subsequent render frame. IDs are local to
 /// that renderer, so request the image inside each viewport that displays it.
 ///
-/// Images use the `Rgba8Unorm` base format and must store sRGB-encoded RGB values.
-/// For a camera render target, use `Rgba8UnormSrgb` as its view format to encode
-/// colors when Bevy writes the image. egui reads the stored values through an
-/// unorm view without decoding them again.
+/// Images use `Rgba8Unorm` or `Rgba8UnormSrgb` and store sRGB-encoded RGB values.
+/// A camera can render to an `Rgba8Unorm` image through an `Rgba8UnormSrgb` view
+/// to encode the colors as it writes them. On native GL devices without alternate
+/// view formats, the plugin uses `Rgba8UnormSrgb` as the camera image's base format.
 pub fn request_image_texture(
     context: &egui::Context,
     image: &Handle<bevy::image::Image>,
@@ -576,7 +581,10 @@ impl ExtractResource<RenderApp> for CameraRenderStates {
 impl Plugin for EguiBevyPlugin {
     fn build(&self, app: &mut App) {
         #[cfg(not(target_arch = "wasm32"))]
-        gl_pbr::install(app);
+        {
+            gl_pbr::install(app);
+            image_target::install_fallback(app);
+        }
 
         app.insert_resource(RenderErrorHandler(recover_device_lost));
         app.init_resource::<Clipboard>()
@@ -683,6 +691,7 @@ fn drop_stale_view_targets(
 struct RegisteredImageTexture {
     id: egui::TextureId,
     source_view: TextureViewId,
+    srgb_copy: Option<image_target::SrgbImageCopy>,
 }
 
 #[derive(Default)]
@@ -691,6 +700,13 @@ struct WindowRenderCache {
     image_textures: HashMap<ImageAssetId, RegisteredImageTexture>,
     paint_jobs: Option<Vec<egui::ClippedPrimitive>>,
     pixels_per_point: f32,
+}
+
+#[derive(Default)]
+struct EguiRenderCache {
+    windows: BTreeMap<Entity, WindowRenderCache>,
+    device_epoch: Option<u64>,
+    srgb_pipeline: Option<image_target::SrgbCopyPipeline>,
 }
 
 fn render_egui(
@@ -702,15 +718,21 @@ fn render_egui(
     render_states: Res<RenderStates>,
     camera_render_states: Res<CameraRenderStates>,
     device_epoch: Res<RenderDeviceEpoch>,
-    mut renderers: Local<BTreeMap<Entity, WindowRenderCache>>,
-    mut cached_epoch: Local<Option<u64>>,
+    mut render_cache: Local<EguiRenderCache>,
 ) {
     // A RenderStartup run means GPU-backed renderer caches belong to the previous device.
-    if *cached_epoch != Some(device_epoch.0) {
-        renderers.clear();
-        *cached_epoch = Some(device_epoch.0);
+    if render_cache.device_epoch != Some(device_epoch.0) {
+        *render_cache = EguiRenderCache {
+            device_epoch: Some(device_epoch.0),
+            ..Default::default()
+        };
     }
-    renderers.retain(|entity, _| {
+    let EguiRenderCache {
+        windows,
+        srgb_pipeline,
+        ..
+    } = &mut *render_cache;
+    windows.retain(|entity, _| {
         render_states.0.contains_key(entity) || camera_render_states.0.contains_key(entity)
     });
 
@@ -752,7 +774,7 @@ fn render_egui(
         .lock()
         .ok()
         .and_then(|mut pending| pending.take());
-    let cache = renderers.entry(target_entity).or_default();
+    let cache = windows.entry(target_entity).or_default();
 
     if let Some(packet) = packet.as_mut() {
         let device = render_device.wgpu_device();
@@ -770,7 +792,7 @@ fn render_egui(
         let mut texture_ids = HashMap::new();
         for image_id in requested.keys() {
             if let Some(image) = gpu_images.get(*image_id)
-                && image.texture_descriptor.format == TextureFormat::Rgba8Unorm
+                && image_target::is_supported(image)
             {
                 let source_view = image.texture_view.id();
                 let previous = cache.image_textures.get(image_id);
@@ -781,14 +803,26 @@ fn render_egui(
                     continue;
                 }
 
-                // Bevy can render through an sRGB view. egui expects the encoded bytes.
-                let unorm_view = image.view_format().is_srgb().then(|| {
+                // egui expects the stored sRGB-encoded values. Use an alias when possible.
+                let descriptor = &image.texture_descriptor;
+                let has_unorm_view = descriptor.format == TextureFormat::Rgba8Unorm
+                    || descriptor.view_formats.contains(&TextureFormat::Rgba8Unorm);
+                let is_srgb = image.view_format().is_srgb();
+                let unorm_view = (is_srgb && has_unorm_view).then(|| {
                     image.texture.create_view(&TextureViewDescriptor {
                         format: Some(TextureFormat::Rgba8Unorm),
                         ..Default::default()
                     })
                 });
-                let view = unorm_view.as_ref().unwrap_or(&image.texture_view);
+                let srgb_copy = (is_srgb && !has_unorm_view).then(|| {
+                    let pipeline = srgb_pipeline
+                        .get_or_insert_with(|| image_target::SrgbCopyPipeline::new(device));
+                    image_target::SrgbImageCopy::new(device, pipeline, image)
+                });
+                let view = srgb_copy
+                    .as_ref()
+                    .map(|copy| &copy.view)
+                    .unwrap_or_else(|| unorm_view.as_ref().unwrap_or(&image.texture_view));
                 let id = if let Some(previous) = previous {
                     renderer.update_egui_texture_from_wgpu_texture(
                         device,
@@ -800,9 +834,14 @@ fn render_egui(
                 } else {
                     renderer.register_native_texture(device, view, FilterMode::Linear)
                 };
-                cache
-                    .image_textures
-                    .insert(*image_id, RegisteredImageTexture { id, source_view });
+                cache.image_textures.insert(
+                    *image_id,
+                    RegisteredImageTexture {
+                        id,
+                        source_view,
+                        srgb_copy,
+                    },
+                );
                 texture_ids.insert(*image_id, id);
             } else if let Some(previous) = cache.image_textures.get(image_id) {
                 // Keep a previously registered image alive while its asset is temporarily unavailable.
@@ -838,6 +877,15 @@ fn render_egui(
     let Some(renderer) = cache.renderer.as_mut() else {
         return;
     };
+    if let Some(pipeline) = srgb_pipeline.as_ref() {
+        for copy in cache
+            .image_textures
+            .values()
+            .filter_map(|image| image.srgb_copy.as_ref())
+        {
+            copy.update(render_context.command_encoder(), pipeline);
+        }
+    }
     let screen = ScreenDescriptor {
         size_in_pixels,
         pixels_per_point: cache.pixels_per_point,
