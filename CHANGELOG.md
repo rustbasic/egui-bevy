@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add `render_log_layer` for Bevy's `LogPlugin` and deduplicate egui's sRGB framebuffer warnings per format. Existing `gl_shadow_view_log_layer` configurations use the same filter.
+
 ## [0.5.6]
 
 - Fix crashes when opening an embedded sRGB camera preview on native GL devices without alternate texture view formats. Preserve the preview's sRGB colors when displaying it in egui.

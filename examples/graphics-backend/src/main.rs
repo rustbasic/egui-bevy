@@ -142,7 +142,7 @@ fn run_app(backend: RenderBackend, #[cfg(not(target_arch = "wasm32"))] use_pbr: 
         .set(render_plugin);
     #[cfg(not(target_arch = "wasm32"))]
     let plugins = plugins.set(bevy::log::LogPlugin {
-        fmt_layer: egui_bevy::gl_shadow_view_log_layer,
+        fmt_layer: egui_bevy::render_log_layer,
         ..default()
     });
     let mut app = App::new();
