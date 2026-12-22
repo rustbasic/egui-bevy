@@ -2,6 +2,10 @@ use bevy::{camera::Viewport, prelude::*, window::PrimaryWindow};
 use egui_bevy::EguiBevyPlugin;
 use std::sync::{Arc, Mutex};
 
+#[path = "../../common/scene_material.rs"]
+mod scene_material;
+use scene_material::SceneMaterial;
+
 #[derive(Clone, Copy)]
 struct CameraControls {
     yaw: f32,
@@ -52,6 +56,7 @@ fn main() {
             }),
             ..default()
         }))
+        .add_plugins(scene_material::plugin)
         .insert_resource(SharedControls(controls.clone()))
         .add_plugins(EguiBevyPlugin::new(move |context| {
             show_ui(context, &controls)
@@ -64,11 +69,12 @@ fn main() {
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<SceneMaterial>>,
 ) {
     commands.spawn((Camera3d::default(), SplitCamera { right_half: false }));
     commands.spawn((Camera3d::default(), SplitCamera { right_half: true }));
 
+    // Both views use the diffuse material with point-light shadows enabled.
     let cube = meshes.add(Cuboid::new(1.6, 1.6, 1.6));
     let colors = [
         Color::srgb(0.15, 0.55, 0.95),
@@ -87,7 +93,7 @@ fn setup(
     {
         commands.spawn((
             Mesh3d(cube.clone()),
-            MeshMaterial3d(materials.add(color)),
+            MeshMaterial3d(materials.add(SceneMaterial::new(color, true))),
             Transform::from_translation(position),
             RotatingObject(0.35 + index as f32 * 0.12),
         ));

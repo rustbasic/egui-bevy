@@ -2,10 +2,15 @@ use bevy::{camera::visibility::RenderLayers, light::cluster::GlobalClusterSettin
 use egui_bevy::{EguiBevyPlugin, RenderBackend, render_plugin_with_backend};
 
 #[cfg(not(target_arch = "wasm32"))]
-use bevy::{
-    pbr::PbrPlugin,
-    render::settings::{Backends, RenderCreation},
-};
+mod diagnostics;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "../../common/scene_material.rs"]
+mod scene_material;
+
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::input::mouse::{MouseButton, MouseScrollUnit};
+#[cfg(not(target_arch = "wasm32"))]
+use egui_bevy::{EguiBevyGlPbrPlugin, EguiBevySet, EguiViewport, EguiWindowPointerInputs};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     process::Command,
@@ -74,7 +79,16 @@ fn backend_from_args() -> RenderBackend {
 struct BackendRestartReceiver(Mutex<mpsc::Receiver<RenderBackend>>);
 
 #[cfg(not(target_arch = "wasm32"))]
-use egui_bevy::EguiViewport;
+#[derive(Resource)]
+struct UsePbr(bool);
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Component)]
+struct InspectorCamera(Entity);
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Component)]
+struct InspectorCube;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
@@ -91,10 +105,13 @@ fn main() {
     unsafe {
         std::env::set_var("RUST_BACKTRACE", "full");
     }
-    run_app(backend_from_args());
+    run_app(
+        backend_from_args(),
+        std::env::args().any(|arg| arg == "--pbr"),
+    );
 }
 
-fn run_app(backend: RenderBackend) {
+fn run_app(backend: RenderBackend, #[cfg(not(target_arch = "wasm32"))] use_pbr: bool) {
     let mapped = mapped_viewport();
     let automatic = automatic_viewport();
 
@@ -110,11 +127,6 @@ fn run_app(backend: RenderBackend) {
     let plugin = EguiBevyPlugin::new(move |ctx| show_viewports_ui(ctx, mapped, automatic));
 
     let render_plugin = render_plugin_with_backend(backend);
-    #[cfg(not(target_arch = "wasm32"))]
-    let use_gl = matches!(
-        &render_plugin.render_creation,
-        RenderCreation::Automatic(settings) if settings.backends == Some(Backends::GL)
-    );
     let plugins = DefaultPlugins
         .set(WindowPlugin {
             primary_window: Some(Window {
@@ -131,21 +143,24 @@ fn run_app(backend: RenderBackend) {
         })
         .set(render_plugin);
     #[cfg(not(target_arch = "wasm32"))]
-    let plugins = if use_gl {
-        // The GL adapter may lack the texture and shader features used by Bevy PBR.
-        plugins.disable::<PbrPlugin>()
-    } else {
-        plugins
-    };
-
+    let plugins = plugins.set(bevy::log::LogPlugin {
+        fmt_layer: diagnostics::console_layer,
+        ..default()
+    });
     let mut app = App::new();
-    app.add_plugins(plugins)
-        .add_plugins(plugin)
+    app.add_plugins(plugins);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_plugins((EguiBevyGlPbrPlugin, scene_material::plugin))
+        .insert_resource(UsePbr(use_pbr));
+    app.add_plugins(plugin)
         .add_systems(Startup, (disable_gpu_clustering, setup).chain());
 
     #[cfg(not(target_arch = "wasm32"))]
     app.insert_resource(BackendRestartReceiver(Mutex::new(restart_rx)))
-        .add_systems(Update, restart_with_backend);
+        .add_systems(
+            Update,
+            (restart_with_backend, control_cube.after(EguiBevySet::RunUi)),
+        );
 
     app.run();
 }
@@ -160,7 +175,11 @@ fn show_ui(
 ) {
     egui::Window::new("Graphics backend").show(ctx, |ui| {
         ui.label(format!("Current backend: {}", backend_name(current)));
-        for backend in [RenderBackend::Dx12, RenderBackend::Vulkan, RenderBackend::Gl] {
+        for backend in [
+            RenderBackend::Dx12,
+            RenderBackend::Vulkan,
+            RenderBackend::Gl,
+        ] {
             #[cfg(not(target_os = "windows"))]
             if backend == RenderBackend::Dx12 {
                 continue;
@@ -180,6 +199,7 @@ fn show_ui(
 #[cfg(not(target_arch = "wasm32"))]
 fn restart_with_backend(
     receiver: Res<BackendRestartReceiver>,
+    use_pbr: Res<UsePbr>,
     mut exit_writer: MessageWriter<AppExit>,
 ) {
     let Ok(receiver) = receiver.0.lock() else {
@@ -191,17 +211,26 @@ fn restart_with_backend(
     };
 
     match std::env::current_exe().and_then(|exe| {
-        Command::new(exe)
-            .arg("--backend")
-            .arg(backend_argument(backend))
-            .spawn()
+        let mut command = Command::new(exe);
+        command.arg("--backend").arg(backend_argument(backend));
+        // Keep the PBR comparison mode when switching backends.
+        if use_pbr.0 {
+            command.arg("--pbr");
+        }
+        command.spawn()
     }) {
         Ok(_) => {
-            info!("Restarting diagnostic app with {} backend.", backend_name(backend));
+            info!(
+                "Restarting diagnostic app with {} backend.",
+                backend_name(backend)
+            );
             exit_writer.write(AppExit::Success);
         }
         Err(error) => {
-            error!("Failed to restart with {} backend: {error}", backend_name(backend));
+            error!(
+                "Failed to restart with {} backend: {error}",
+                backend_name(backend)
+            );
         }
     }
 }
@@ -220,6 +249,8 @@ fn show_viewport_window(
 
 fn show_inspector_contents(ui: &mut egui::Ui, id: egui::Id) {
     ui.label("Mapped deferred viewport contents.");
+    #[cfg(not(target_arch = "wasm32"))]
+    ui.label("Left-drag to move, right-drag to rotate, and scroll to resize the cube.");
     show_viewport_contents(
         ui,
         id,
@@ -297,9 +328,11 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
-    #[cfg(not(target_arch = "wasm32"))] standard_materials: Option<
-        ResMut<Assets<StandardMaterial>>,
+    #[cfg(not(target_arch = "wasm32"))] mut standard_materials: ResMut<Assets<StandardMaterial>>,
+    #[cfg(not(target_arch = "wasm32"))] mut scene_materials: ResMut<
+        Assets<scene_material::SceneMaterial>,
     >,
+    #[cfg(not(target_arch = "wasm32"))] use_pbr: Res<UsePbr>,
 ) {
     commands.spawn((Camera2d, RenderLayers::layer(0)));
     let rectangle = meshes.add(Rectangle::new(180.0, 120.0));
@@ -319,31 +352,30 @@ fn setup(
         let inspector_layer = RenderLayers::layer(1);
         let target =
             bevy::camera::RenderTarget::Window(bevy::window::WindowRef::Entity(mapped_window));
-        if let Some(mut standard_materials) = standard_materials {
-            commands.spawn((
-                Camera3d::default(),
-                Transform::from_xyz(3.0, 2.5, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
-                inspector_layer.clone(),
-                target,
-            ));
-            commands.spawn((
-                Mesh3d(meshes.add(Cuboid::new(1.5, 1.5, 1.5))),
-                MeshMaterial3d(standard_materials.add(Color::srgb(0.2, 0.65, 0.95))),
-                Transform::default(),
-                inspector_layer.clone(),
-            ));
+        commands.spawn((
+            Camera3d::default(),
+            InspectorCamera(mapped_window),
+            Transform::from_xyz(3.0, 2.5, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
+            inspector_layer.clone(),
+            target,
+        ));
+        let color = Color::srgb(0.2, 0.65, 0.95);
+        let mut cube = commands.spawn((
+            InspectorCube,
+            Mesh3d(meshes.add(Cuboid::new(1.5, 1.5, 1.5))),
+            Transform::default(),
+            inspector_layer.clone(),
+        ));
+        // The default diffuse shader avoids the full PBR fragment pipeline at startup.
+        if use_pbr.0 {
+            cube.insert(MeshMaterial3d(standard_materials.add(color)));
             commands.spawn((
                 PointLight::default(),
                 Transform::from_xyz(4.0, 6.0, 4.0),
                 inspector_layer,
             ));
         } else {
-            commands.spawn((Camera2d, inspector_layer.clone(), target));
-            commands.spawn((
-                Mesh2d(rectangle.clone()),
-                MeshMaterial2d(rectangle_material.clone()),
-                inspector_layer,
-            ));
+            cube.insert(MeshMaterial3d(scene_materials.add(color)));
         }
     }
 
@@ -355,6 +387,43 @@ fn setup(
     ));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn control_cube(
+    pointer: Res<EguiWindowPointerInputs>,
+    camera: Single<(&InspectorCamera, &Transform)>,
+    mut cube: Single<&mut Transform, (With<InspectorCube>, Without<InspectorCamera>)>,
+) {
+    let (InspectorCamera(window), view) = *camera;
+    let Some(input) = pointer.get(*window) else {
+        return;
+    };
+    if input.motion != Vec2::ZERO {
+        let right = view.right();
+        let up = view.up();
+        if input.buttons.pressed(MouseButton::Left) {
+            // Move in the Inspector camera's screen plane.
+            cube.translation += (right * input.motion.x - up * input.motion.y) * 0.01;
+        }
+        if input.buttons.pressed(MouseButton::Right) {
+            let yaw = Quat::from_axis_angle(*up, input.motion.x * 0.01);
+            let pitch = Quat::from_axis_angle(*right, input.motion.y * 0.01);
+            cube.rotation = (yaw * pitch * cube.rotation).normalize();
+        }
+    }
+
+    let scroll: f32 = input
+        .wheel
+        .iter()
+        .map(|event| match event.unit {
+            MouseScrollUnit::Line => event.y * 0.1,
+            MouseScrollUnit::Pixel => event.y * 0.005,
+        })
+        .sum();
+    if scroll != 0.0 {
+        cube.scale = Vec3::splat((cube.scale.x * scroll.exp()).clamp(0.3, 3.0));
+    }
+}
+
 fn mapped_viewport() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("mapped-inspector")
 }
@@ -363,8 +432,6 @@ fn automatic_viewport() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("automatic-preview")
 }
 
-fn disable_gpu_clustering(settings: Option<ResMut<GlobalClusterSettings>>) {
-    if let Some(mut settings) = settings {
-        settings.gpu_clustering = None;
-    }
+fn disable_gpu_clustering(mut settings: ResMut<GlobalClusterSettings>) {
+    settings.gpu_clustering = None;
 }

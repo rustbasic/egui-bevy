@@ -34,7 +34,9 @@ I haven't yet evaluated the relative advantages and disadvantages of `bevy_egui`
 
 The library provides `EguiBevyPlugin` for displaying egui over Core2d or Core3d output in each Bevy window. Add it after Bevy's renderer plugins and provide a callback that builds each egui frame:
 
-The graphics backend is configured when Bevy's `RenderPlugin` is initialized, before adding `EguiBevyPlugin`; this integration plugin does not change an already initialized renderer. Use `DefaultPlugins.set(egui_bevy::render_plugin_with_backend(egui_bevy::RenderBackend::Default))` for platform defaults: `WGPU_BACKEND` is honored when set, otherwise Windows uses DX12, Apple platforms use Metal, and other native platforms use Vulkan. Explicit `RenderBackend` variants override `WGPU_BACKEND`. The existing `default_render_plugin()` helper remains available to prefer DX12 on Windows Native while retaining Bevy defaults elsewhere. Enable the corresponding Bevy render features; native GL may require `bevy_render/gles` and a compatible ANGLE setup.
+Configure the graphics backend through Bevy's `RenderPlugin` before adding `EguiBevyPlugin`. Use `DefaultPlugins.set(egui_bevy::render_plugin_with_backend(egui_bevy::RenderBackend::Default))` for platform defaults. This honors `WGPU_BACKEND` when set and otherwise selects DX12 on Windows, Metal on Apple platforms, or Vulkan on other native platforms. Explicit `RenderBackend` variants override `WGPU_BACKEND`. The `default_render_plugin()` helper prefers DX12 on Windows and uses Bevy's defaults elsewhere. Enable the corresponding Bevy render features. Native GL may require `bevy_render/gles` and a compatible ANGLE setup.
+
+For Bevy PBR scenes on native GL, enable the `gl-pbr` feature and add `EguiBevyGlPbrPlugin` after `DefaultPlugins`. It checks the active GL device and disables point-light shadows and SSAO individually when their shaders are unsupported.
 
 ```rust,ignore
 app.add_plugins(EguiBevyPlugin::new(|ctx| {

@@ -5,6 +5,10 @@ use bevy::prelude::*;
 use egui_bevy::{EguiBevyPlugin, EguiBevySet, EguiPointerState};
 use std::sync::{Arc, Mutex};
 
+#[path = "../../common/scene_material.rs"]
+mod scene_material;
+use scene_material::SceneMaterial;
+
 struct OverlayState {
     rotating: Mutex<bool>,
     rotation_speed: Mutex<f32>,
@@ -41,6 +45,7 @@ fn main() {
             }),
             ..default()
         }))
+        .add_plugins(scene_material::plugin)
         .insert_resource(DemoState(state.clone()))
         .add_plugins(create_egui_plugin(state))
         .add_systems(Startup, setup_scene)
@@ -87,10 +92,11 @@ fn create_egui_plugin(state: Arc<OverlayState>) -> EguiBevyPlugin {
 fn setup_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<SceneMaterial>>,
 ) {
     let cube_mesh = meshes.add(Cuboid::new(1.4, 1.4, 1.4));
-    let cube_material = materials.add(Color::srgb(0.2, 0.65, 0.9));
+    // Share a lightweight material and keep point-light shadows for the cube grid.
+    let cube_material = materials.add(SceneMaterial::new(Color::srgb(0.2, 0.65, 0.9), true));
     for row in -2..=2 {
         for column in -2..=2 {
             commands.spawn((

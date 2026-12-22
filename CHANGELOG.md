@@ -2,7 +2,10 @@
 
 ## [0.5.4]
 
-- Fixed startup on native GL in the `graphics-backend` example by using a 2D scene in the mapped inspector.
+- Add optional native GL compatibility for Bevy PBR. `EguiBevyGlPbrPlugin` checks shader support and disables point-light shadows and SSAO independently when required.
+- Compile render pipelines synchronously on Windows when GL is the selected backend to reduce contention on the shared WGL context.
+- Speed up the first frame of the 3D examples with a simple diffuse material. Keep MSAA and use hardware-filtered point-light shadows in scenes that use shadow maps.
+- Show an interactive 3D cube in the `graphics-backend` example. Pass `--pbr` to compare Bevy's standard PBR path.
 
 ## [0.5.3]
 

@@ -7,6 +7,10 @@ use egui_bevy::{EguiBevyPlugin, EguiBevySet, EguiPointerState};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+#[path = "../../common/scene_material.rs"]
+mod scene_material;
+use scene_material::SceneMaterial;
+
 struct OverlayState {
     rotating: Mutex<bool>,
     speed: Mutex<f32>,
@@ -66,6 +70,7 @@ fn run_app() {
             }),
             ..default()
         }))
+        .add_plugins(scene_material::plugin)
         .insert_resource(DemoState(state.clone()))
         .insert_resource(TouchOrbitState::default())
         .add_plugins(EguiBevyPlugin::new(move |ctx| {
@@ -107,10 +112,11 @@ fn run_app() {
 fn setup_scene(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<SceneMaterial>>,
 ) {
     let mesh = meshes.add(Cuboid::new(1.4, 1.4, 1.4));
-    let material = materials.add(Color::srgb(0.2, 0.65, 0.9));
+    // Use the shared diffuse shader with hardware-filtered point-light shadows.
+    let material = materials.add(SceneMaterial::new(Color::srgb(0.2, 0.65, 0.9), true));
     for row in -2..=2 {
         for column in -2..=2 {
             commands.spawn((
