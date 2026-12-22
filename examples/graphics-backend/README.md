@@ -20,6 +20,6 @@ DX12 is Windows-only. The app logs the selected adapter and backend. It sets `RU
 
 The native backends use the same 3D cube in the mapped inspector. Over the scene outside the egui controls, left-drag moves the cube, right-drag rotates it, and scrolling changes its size. The default scene uses a simple diffuse shader for a faster first frame. Pass `--pbr` to compare the backends with Bevy's standard PBR material and a scene light.
 
-`EguiBevyGlPbrPlugin` checks the GL device's point-shadow comparison sampling and depth texture gathering. It disables each effect only when its shader operation is unsupported. The example prints each of wgpu's recurring GL shadow texture view messages once per run.
+`EguiBevyPlugin` checks the GL device's point-shadow comparison sampling and depth texture gathering. It disables each effect only when its shader operation is unsupported. The example prints each of wgpu's recurring GL shadow texture view messages once per run.
 
 The app preserves `--pbr` when a backend button restarts it.

@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.5.0–0.5.4 | 0.38.1 | ^0.20.0 |
+| 0.5.0–0.5.5 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
@@ -36,7 +36,7 @@ The library provides `EguiBevyPlugin` for displaying egui over Core2d or Core3d 
 
 Configure the graphics backend through Bevy's `RenderPlugin` before adding `EguiBevyPlugin`. Use `DefaultPlugins.set(egui_bevy::render_plugin_with_backend(egui_bevy::RenderBackend::Default))` for platform defaults. This honors `WGPU_BACKEND` when set and otherwise selects DX12 on Windows, Metal on Apple platforms, or Vulkan on other native platforms. Explicit `RenderBackend` variants override `WGPU_BACKEND`. The `default_render_plugin()` helper prefers DX12 on Windows and uses Bevy's defaults elsewhere. Enable the corresponding Bevy render features. Native GL may require `bevy_render/gles` and a compatible ANGLE setup.
 
-For Bevy PBR scenes on native GL, enable the `gl-pbr` feature and add `EguiBevyGlPbrPlugin` after `DefaultPlugins`. It checks the active GL device and disables point-light shadows and SSAO individually when their shaders are unsupported.
+For Bevy PBR scenes on native GL, `EguiBevyPlugin` checks the active device and disables point-light shadows and SSAO individually when their shaders are unsupported. The `gl-pbr` feature also exposes `EguiBevyGlPbrPlugin` for applications that use the compatibility handling independently.
 
 ```rust,ignore
 app.add_plugins(EguiBevyPlugin::new(|ctx| {
