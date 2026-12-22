@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.8]
+
+- Add `default_plugins()` to install Bevy's default plugin group with egui-bevy's native console log filter.
+
 ## [0.5.7]
 
 - Report egui's sRGB framebuffer warnings once per format with the new `render_log_layer` for Bevy's `LogPlugin`. Existing `gl_shadow_view_log_layer` configurations use the same filter.
@@ -42,6 +46,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.8]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.8
 [0.5.7]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.7
 [0.5.6]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.6
 [0.5.5]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.5

@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.5.0–0.5.7 | 0.38.1 | ^0.20.0 |
+| 0.5.0–0.5.8 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
@@ -34,15 +34,16 @@ I haven't yet evaluated the relative advantages and disadvantages of `bevy_egui`
 
 The library provides `EguiBevyPlugin` for displaying egui over Core2d or Core3d output in each Bevy window. Add it after Bevy's renderer plugins and provide a callback that builds each egui frame:
 
-Configure the graphics backend through Bevy's `RenderPlugin` before adding `EguiBevyPlugin`. Use `DefaultPlugins.set(egui_bevy::render_plugin_with_backend(egui_bevy::RenderBackend::Default))` for platform defaults. This honors `WGPU_BACKEND` when set and otherwise selects DX12 on Windows, Metal on Apple platforms, or Vulkan on other native platforms. Explicit `RenderBackend` variants override `WGPU_BACKEND`. The `default_render_plugin()` helper prefers DX12 on Windows and uses Bevy's defaults elsewhere. Enable the corresponding Bevy render features. Native GL may require `bevy_render/gles` and a compatible ANGLE setup.
+Configure the graphics backend through Bevy's `RenderPlugin` before adding `EguiBevyPlugin`. Use `egui_bevy::default_plugins().set(egui_bevy::render_plugin_with_backend(egui_bevy::RenderBackend::Default))` for platform defaults. This honors `WGPU_BACKEND` when set and otherwise selects DX12 on Windows, Metal on Apple platforms, or Vulkan on other native platforms. Explicit `RenderBackend` variants override `WGPU_BACKEND`. The `default_render_plugin()` helper prefers DX12 on Windows and uses Bevy's defaults elsewhere. Enable the corresponding Bevy render features. Native GL may require `bevy_render/gles` and a compatible ANGLE setup.
 
 For Bevy PBR scenes on native GL, `EguiBevyPlugin` checks the active device and disables point-light shadows and SSAO individually when their shaders are unsupported. The `gl-pbr` feature also exposes `EguiBevyGlPbrPlugin` for applications that use the compatibility handling independently.
 
-Set `fmt_layer: egui_bevy::render_log_layer` on Bevy's `LogPlugin` to show each recurring GL shadow texture view diagnostic and each egui sRGB framebuffer warning once per run. The `gl_shadow_view_log_layer` name remains available for existing applications.
+Use `egui_bevy::default_plugins()` to install Bevy's default plugins with egui-bevy's native console filter. This shows each recurring GL shadow texture view diagnostic and each egui sRGB framebuffer warning once per run. Applications that configure their own `LogPlugin` can set `fmt_layer: egui_bevy::render_log_layer`.
 
 On native GL devices without alternate texture view formats, `EguiBevyPlugin` uses an sRGB base texture for `Rgba8Unorm` camera image targets configured with an `Rgba8UnormSrgb` view. `request_image_texture()` preserves the preview's sRGB colors on those devices.
 
 ```rust,ignore
+app.add_plugins(egui_bevy::default_plugins());
 app.add_plugins(EguiBevyPlugin::new(|ctx| {
     egui::Window::new("Hello").show(ctx, |ui| ui.label("Hello from egui"));
 }));
