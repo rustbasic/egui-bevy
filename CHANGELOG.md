@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.9]
+
+- Add `EguiImagePointerInput` for interactive camera images in egui. It reports drag motion, wheel events, and normalized image coordinates while respecting overlay controls.
+- Use the public input API in the [multi-viewport example](examples/multi-viewport) to share scene controls between Image targets and Deferred Viewports.
+
 ## [0.5.8]
 
 - Add `default_plugins()` to install Bevy's default plugin group with egui-bevy's native console log filter.
@@ -46,6 +51,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.9]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.9
 [0.5.8]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.8
 [0.5.7]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.7
 [0.5.6]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.6

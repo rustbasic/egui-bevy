@@ -10,6 +10,86 @@ use bevy::{
 };
 use std::collections::BTreeMap;
 
+/// Pointer input for an interactive Bevy image displayed inside an egui UI.
+#[derive(Debug, Default)]
+pub struct EguiImagePointerInput {
+    /// Pointer position over the exposed image in normalized image coordinates.
+    /// The image's top-left corner is (0, 0) and its bottom-right corner is (1, 1).
+    pub hover_uv: Option<egui::Pos2>,
+    /// Wheel events over the exposed image, in order and in their original units.
+    pub wheel: Vec<(egui::MouseWheelUnit, egui::Vec2)>,
+    motion: egui::Vec2,
+    drag_buttons: [bool; egui::NUM_POINTER_BUTTONS],
+}
+
+impl EguiImagePointerInput {
+    /// Reads pointer input from the response of an image drawn with a drag sense.
+    ///
+    /// Use the response that covers the displayed image and call this after showing any
+    /// overlay controls, such as a window created with [`crate::show_window_in_ui`].
+    /// The image keeps an active drag when the pointer crosses an overlay. Hover and wheel
+    /// input are limited to the exposed image. Input is returned on the first egui pass of
+    /// a frame so a sizing pass followed by a redraw does not apply it twice.
+    pub fn from_response(response: &egui::Response) -> Self {
+        if response.ctx.current_pass_index() != 0
+            || !response.enabled()
+            || !response.rect.is_positive()
+        {
+            return Self::default();
+        }
+
+        // egui keeps a dragged widget hovered even when the pointer moves off it.
+        let hover_uv = response
+            .hover_pos()
+            .filter(|pos| response.contains_pointer() && response.interact_rect.contains(*pos))
+            .map(|pos| {
+                let uv = (pos - response.rect.min) / response.rect.size();
+                uv.to_pos2()
+            });
+        let wheel = if hover_uv.is_some() {
+            response.ctx.input(|input| {
+                input
+                    .events
+                    .iter()
+                    .filter_map(|event| match event {
+                        egui::Event::MouseWheel { unit, delta, .. } => Some((*unit, *delta)),
+                        _ => None,
+                    })
+                    .collect()
+            })
+        } else {
+            Vec::new()
+        };
+        let motion = response.drag_motion();
+        let drag_buttons = [
+            egui::PointerButton::Primary,
+            egui::PointerButton::Secondary,
+            egui::PointerButton::Middle,
+            egui::PointerButton::Extra1,
+            egui::PointerButton::Extra2,
+        ]
+        .map(|button| response.dragged_by(button));
+
+        Self {
+            hover_uv,
+            wheel,
+            motion,
+            drag_buttons,
+        }
+    }
+
+    /// Motion accumulated for a button dragging the image this frame.
+    ///
+    /// Uses raw mouse motion when available and falls back to egui's pointer delta.
+    pub fn drag_motion(&self, button: egui::PointerButton) -> egui::Vec2 {
+        if self.drag_buttons[button as usize] {
+            self.motion
+        } else {
+            egui::Vec2::ZERO
+        }
+    }
+}
+
 /// Mouse and touch input routed to the application for one Bevy window.
 #[derive(Default)]
 pub struct EguiWindowPointerInput {
@@ -145,6 +225,120 @@ pub(super) fn route_window_pointer_input(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn image_pointer_input_keeps_scene_drags_and_blocks_wheel_over_the_menu() {
+        use egui::{Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect, pos2, vec2};
+
+        let context = egui::Context::default();
+        let frame = |events: Vec<Event>, discard: bool| {
+            let mut bounds = Rect::NOTHING;
+            let mut passes = Vec::new();
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 500.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::Window::new("Image target")
+                        .fixed_pos(pos2(20.0, 20.0))
+                        .show(ui.ctx(), |ui| {
+                            let (rect, response) =
+                                ui.allocate_exact_size(vec2(320.0, 240.0), egui::Sense::drag());
+                            bounds = rect;
+                            crate::show_window_in_ui(
+                                ui,
+                                rect,
+                                "menu",
+                                egui::Window::new("Menu")
+                                    .fixed_pos(Pos2::ZERO)
+                                    .fixed_size(vec2(120.0, 80.0)),
+                                |ui| {
+                                    ui.label("Menu content");
+                                },
+                            );
+                            passes.push(super::EguiImagePointerInput::from_response(&response));
+                        });
+                    if discard && ui.ctx().current_pass_index() == 0 {
+                        ui.ctx().request_discard("test repeated input");
+                    }
+                },
+            );
+            output.textures_delta.clear();
+            (bounds, passes)
+        };
+
+        let mut canvas = Rect::NOTHING;
+        for _ in 0..4 {
+            canvas = frame(vec![], false).0;
+        }
+        let image = canvas.min + vec2(240.0, 180.0);
+        let menu = canvas.min + vec2(30.0, 50.0);
+        let wheel = |unit, delta| Event::MouseWheel {
+            unit,
+            delta,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        };
+        let scroll = || wheel(MouseWheelUnit::Line, vec2(0.0, 2.0));
+        let button = |pos, button, pressed| Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+
+        let (_, passes) = frame(vec![Event::PointerMoved(menu), scroll()], false);
+        assert_eq!(passes[0].hover_uv, None);
+        assert!(passes[0].wheel.is_empty());
+        frame(vec![button(menu, PointerButton::Primary, true)], false);
+        let (_, passes) = frame(vec![Event::PointerMoved(image)], false);
+        assert_eq!(
+            passes[0].drag_motion(PointerButton::Primary),
+            egui::Vec2::ZERO
+        );
+        frame(vec![button(image, PointerButton::Primary, false)], false);
+
+        let (_, passes) = frame(
+            vec![
+                Event::PointerMoved(image),
+                scroll(),
+                wheel(MouseWheelUnit::Point, vec2(5.0, -12.0)),
+            ],
+            true,
+        );
+        assert_eq!(passes.len(), 2);
+        assert_eq!(passes[0].hover_uv, Some(pos2(0.75, 0.75)));
+        assert_eq!(
+            passes[0].wheel,
+            [
+                (MouseWheelUnit::Line, vec2(0.0, 2.0)),
+                (MouseWheelUnit::Point, vec2(5.0, -12.0)),
+            ]
+        );
+        assert!(passes[1].wheel.is_empty());
+
+        for mouse_button in [PointerButton::Primary, PointerButton::Secondary] {
+            frame(vec![button(image, mouse_button, true)], false);
+            let delta = vec2(20.0, 15.0);
+            let (_, passes) = frame(
+                vec![
+                    Event::PointerMoved(menu),
+                    Event::MouseMoved(delta),
+                    scroll(),
+                ],
+                false,
+            );
+            assert_eq!(passes[0].drag_motion(mouse_button), delta);
+            assert_eq!(passes[0].hover_uv, None);
+            assert!(passes[0].wheel.is_empty());
+            let (_, passes) = frame(vec![button(menu, mouse_button, false)], false);
+            assert_eq!(passes[0].drag_motion(mouse_button), egui::Vec2::ZERO);
+            frame(vec![Event::PointerMoved(image)], false);
+        }
+    }
+
     use super::*;
     use bevy::input::mouse::MouseScrollUnit;
 

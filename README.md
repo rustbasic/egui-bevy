@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.5.0–0.5.8 | 0.38.1 | ^0.20.0 |
+| 0.5.0–0.5.9 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
@@ -86,6 +86,8 @@ The primary window is the root viewport. Existing secondary Bevy windows are ass
 Use `show_viewport_deferred_with_mode` with `ViewportDisplayMode::Embedded` to display a viewport inside its parent. Native windows handle egui's `ViewportCommand::Title`, `InnerSize`, and `Focus`. Use `ctx.send_viewport_cmd()` for the current window or `ctx.send_viewport_cmd_to()` with a viewport ID to address another window.
 
 Call `request_image_texture` inside any viewport that displays a Bevy image. Each native viewport registers its own texture ID. The multi-viewport example displays the same camera image in an embedded Image target and in the Deferred Viewport's **Camera preview**.
+
+To make a camera image interactive, allocate its rectangle with `egui::Sense::drag()`, draw the image and any overlay controls, then call `EguiImagePointerInput::from_response(&response)` on the image's response. Use `drag_motion(button)` and `wheel` for scene controls, and `hover_uv` for image-relative coordinates. A drag started on the exposed image continues across the overlay. The mouse wheel reaches the scene only over the exposed image.
 
 `examples/windows-overlay` demonstrates a 2D scene with egui. `examples/multi-window` demonstrates independent egui contexts in multiple native Bevy windows (the browser version uses one canvas). `examples/multi-viewport` demonstrates an existing Bevy window mapped with `EguiViewport`, deferred windows created by the plugin, and interactive Image targets embedded in the root viewport. `examples/split-screen` compares one rotating 3D scene through two adjustable camera viewports in one Bevy window. Its left and right camera-control windows can be moved freely and are not confined to their corresponding viewports. Both windows share a single egui context and input; they are not independent camera-specific UIs. `examples/windows-3d-overlay` demonstrates a rotating 3D cube with interactive egui controls on Windows.
 `examples/wasm-3d-overlay` is the WebGPU-only browser version. It is intended for GitHub Pages and requires a browser with WebGPU support; it does not include a WebGL2 fallback.

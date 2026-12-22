@@ -38,7 +38,7 @@ pub use gl_pbr::EguiBevyGlPbrPlugin;
 mod image_target;
 mod input;
 mod pointer;
-pub use pointer::{EguiWindowPointerInput, EguiWindowPointerInputs};
+pub use pointer::{EguiImagePointerInput, EguiWindowPointerInput, EguiWindowPointerInputs};
 #[cfg(not(target_arch = "wasm32"))]
 mod render_log;
 #[cfg(not(target_arch = "wasm32"))]

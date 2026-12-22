@@ -1,7 +1,7 @@
 use bevy::{camera::visibility::RenderLayers, prelude::*, render::render_resource::TextureFormat};
 use egui_bevy::{
-    EguiBevyPlugin, EguiBevySet, EguiViewport, EguiWindowPointerInputs, RenderBackend,
-    ViewportDisplayMode, render_plugin_with_backend, request_image_texture,
+    EguiBevyPlugin, EguiBevySet, EguiImagePointerInput, EguiViewport, EguiWindowPointerInputs,
+    RenderBackend, ViewportDisplayMode, render_plugin_with_backend, request_image_texture,
     show_viewport_deferred_with_mode, show_window_in_ui,
 };
 use std::sync::{Arc, Mutex};
@@ -177,7 +177,7 @@ fn show_image_target_viewport(
     image: &Handle<Image>,
     panel_title: &'static str,
     panel: impl Fn(&mut egui::Ui) + Send + Sync + 'static,
-    input: impl Fn(SceneAction) + Send + Sync + 'static,
+    input: impl Fn(EguiImagePointerInput) + Send + Sync + 'static,
 ) {
     let image = image.clone();
     show_viewport_deferred_with_mode(
@@ -217,7 +217,7 @@ fn show_image_target_viewport(
                     .default_width(228.0),
                 &panel,
             );
-            collect_image_input(&response, &input);
+            input(EguiImagePointerInput::from_response(&response));
         },
     );
 }
@@ -347,7 +347,32 @@ fn show_ui(
                 image,
                 panel_title,
                 panel.clone(),
-                move |action| input.0.lock().unwrap().push((viewport, action)),
+                move |pointer| {
+                    let movement = pointer.drag_motion(egui::PointerButton::Primary);
+                    let orbit = pointer.drag_motion(egui::PointerButton::Secondary);
+                    if movement == egui::Vec2::ZERO
+                        && orbit == egui::Vec2::ZERO
+                        && pointer.wheel.is_empty()
+                    {
+                        return;
+                    }
+                    let mut actions = input.0.lock().unwrap();
+                    if movement != egui::Vec2::ZERO {
+                        actions.push((
+                            viewport,
+                            SceneAction::Move(Vec2::new(movement.x, movement.y)),
+                        ));
+                    }
+                    if orbit != egui::Vec2::ZERO {
+                        actions.push((viewport, SceneAction::Orbit(Vec2::new(orbit.x, orbit.y))));
+                    }
+                    actions.extend(
+                        pointer
+                            .wheel
+                            .into_iter()
+                            .map(|(_, delta)| (viewport, SceneAction::Resize(delta.y))),
+                    );
+                },
             );
         }
         if deferred_viewport_open[index] {
@@ -701,32 +726,6 @@ fn ensure_native_viewport_scenes(
 #[cfg(target_arch = "wasm32")]
 fn ensure_native_viewport_scenes() {}
 
-fn collect_image_input(response: &egui::Response, emit: impl Fn(SceneAction)) {
-    if response.ctx.current_pass_index() != 0 {
-        return;
-    }
-    let motion = response.drag_motion();
-    if motion != egui::Vec2::ZERO {
-        let delta = Vec2::new(motion.x, motion.y);
-        if response.dragged_by(egui::PointerButton::Primary) {
-            emit(SceneAction::Move(delta));
-        }
-        if response.dragged_by(egui::PointerButton::Secondary) {
-            emit(SceneAction::Orbit(delta));
-        }
-    }
-
-    if response.hovered() {
-        response.ctx.input(|input| {
-            for event in &input.events {
-                if let egui::Event::MouseWheel { delta, .. } = event {
-                    emit(SceneAction::Resize(delta.y));
-                }
-            }
-        });
-    }
-}
-
 fn control_scenes(
     image_input: Res<ImageSceneInput>,
     pointer_inputs: Res<EguiWindowPointerInputs>,
@@ -882,105 +881,6 @@ mod tests {
                 world.despawn(camera);
                 world.despawn(window);
             }
-        }
-    }
-
-    #[test]
-    fn image_input_reaches_the_scene_only_outside_the_menu() {
-        use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
-        use std::cell::RefCell;
-
-        let context = egui::Context::default();
-        let actions = RefCell::new(Vec::new());
-        let mut bounds = Rect::NOTHING;
-        let mut frame = |events: Vec<Event>| {
-            let mut output = context.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 500.0))),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    egui::Window::new("Image target")
-                        .fixed_pos(pos2(20.0, 20.0))
-                        .show(ui.ctx(), |ui| {
-                            let (rect, response) =
-                                ui.allocate_exact_size(vec2(320.0, 240.0), egui::Sense::drag());
-                            bounds = rect;
-                            show_window_in_ui(
-                                ui,
-                                rect,
-                                "menu",
-                                egui::Window::new("Menu")
-                                    .fixed_pos(Pos2::ZERO)
-                                    .fixed_size(vec2(120.0, 80.0)),
-                                |ui| {
-                                    ui.label("Menu content");
-                                },
-                            );
-                            collect_image_input(&response, |input| {
-                                actions.borrow_mut().push(input)
-                            });
-                        });
-                },
-            );
-            output.textures_delta.clear();
-            (bounds, actions.take())
-        };
-
-        let mut canvas = Rect::NOTHING;
-        for _ in 0..4 {
-            canvas = frame(vec![]).0;
-        }
-        let image = canvas.max - vec2(35.0, 40.0);
-        let menu = canvas.min + vec2(30.0, 50.0);
-        let wheel = || Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Line,
-            delta: vec2(0.0, 2.0),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Unknown,
-            modifiers: Modifiers::NONE,
-        };
-        let button = |pos, button, pressed| Event::PointerButton {
-            pos,
-            button,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-
-        frame(vec![Event::PointerMoved(menu)]);
-        assert!(frame(vec![wheel()]).1.is_empty());
-        frame(vec![button(menu, PointerButton::Primary, true)]);
-        assert!(
-            frame(vec![Event::PointerMoved(menu + vec2(8.0, 3.0))])
-                .1
-                .is_empty()
-        );
-        frame(vec![button(menu, PointerButton::Primary, false)]);
-
-        frame(vec![Event::PointerMoved(image)]);
-        assert!(matches!(
-            frame(vec![wheel()]).1.as_slice(),
-            [SceneAction::Resize(2.0)]
-        ));
-        for mouse_button in [PointerButton::Primary, PointerButton::Secondary] {
-            frame(vec![button(image, mouse_button, true)]);
-            let delta = vec2(20.0, 15.0);
-            let inputs = frame(vec![
-                Event::PointerMoved(image + vec2(5.0, 3.0)),
-                Event::MouseMoved(delta),
-            ])
-            .1;
-            assert!(matches!(
-                (mouse_button, inputs.as_slice()),
-                (PointerButton::Primary, [SceneAction::Move(delta)]) |
-                (PointerButton::Secondary, [SceneAction::Orbit(delta)])
-                    if *delta == Vec2::new(20.0, 15.0)
-            ));
-            frame(vec![
-                button(image, mouse_button, false),
-                Event::PointerMoved(image),
-            ]);
         }
     }
 }
