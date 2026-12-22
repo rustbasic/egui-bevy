@@ -2,8 +2,6 @@ use bevy::{camera::visibility::RenderLayers, light::cluster::GlobalClusterSettin
 use egui_bevy::{EguiBevyPlugin, RenderBackend, render_plugin_with_backend};
 
 #[cfg(not(target_arch = "wasm32"))]
-mod diagnostics;
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "../../common/scene_material.rs"]
 mod scene_material;
 
@@ -144,7 +142,7 @@ fn run_app(backend: RenderBackend, #[cfg(not(target_arch = "wasm32"))] use_pbr: 
         .set(render_plugin);
     #[cfg(not(target_arch = "wasm32"))]
     let plugins = plugins.set(bevy::log::LogPlugin {
-        fmt_layer: diagnostics::console_layer,
+        fmt_layer: egui_bevy::gl_shadow_view_log_layer,
         ..default()
     });
     let mut app = App::new();
