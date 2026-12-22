@@ -6,6 +6,10 @@ use egui_bevy::{
 };
 use std::sync::{Arc, Mutex};
 
+#[path = "../../common/scene_material.rs"]
+mod scene_material;
+use scene_material::SceneMaterial;
+
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 fn wasm_start() {
@@ -65,7 +69,7 @@ fn run_app() {
                     ..default()
                 }),
         )
-        .add_plugins(plugin)
+        .add_plugins((scene_material::plugin, plugin))
         .insert_resource(ImageTargetHandle(image_targets))
         .insert_resource(image_input)
         .insert_resource(MappedViewportVisibility(mapped_visibility))
@@ -495,7 +499,7 @@ fn show_scene_controls_contents(ui: &mut egui::Ui, text: &Arc<Mutex<String>>) {
 fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<SceneMaterial>>,
     mut images: ResMut<Assets<Image>>,
     image_target: Res<ImageTargetHandle>,
 ) {
@@ -531,7 +535,14 @@ fn setup(
             bevy::camera::RenderTarget::Image(target.clone().into()),
             SceneCamera(viewport),
         ));
-        spawn_demo_content(&mut commands, &mut meshes, &mut materials, layer, color);
+        spawn_demo_box(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            layer,
+            color,
+            Vec3::ZERO,
+        );
     }
 
     let orbit = OrbitCamera::default();
@@ -541,12 +552,13 @@ fn setup(
         orbit,
         SceneCamera(egui::ViewportId::ROOT),
     ));
-    spawn_demo_content(
+    spawn_demo_box(
         &mut commands,
         &mut meshes,
         &mut materials,
         0,
         Color::srgb(0.2, 0.65, 0.95),
+        Vec3::ZERO,
     );
     #[cfg(target_arch = "wasm32")]
     for (x, color) in [
@@ -629,29 +641,15 @@ impl Default for OrbitCamera {
     }
 }
 
-fn spawn_demo_content(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    layer: usize,
-    color: Color,
-) {
-    spawn_demo_box(commands, meshes, materials, layer, color, Vec3::ZERO);
-    commands.spawn((
-        PointLight::default(),
-        Transform::from_xyz(4.0, 6.0, 4.0),
-        RenderLayers::layer(layer),
-    ));
-}
-
 fn spawn_demo_box(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
+    materials: &mut Assets<SceneMaterial>,
     layer: usize,
     color: Color,
     position: Vec3,
 ) {
+    // Use lightweight shading for the cubes shown in both viewport modes.
     commands.spawn((
         Mesh3d(meshes.add(Cuboid::new(1.5, 1.5, 1.5))),
         MeshMaterial3d(materials.add(color)),
@@ -681,7 +679,7 @@ fn ensure_native_viewport_scenes(
         let Some(layer) = (1..=3).find(|&layer| viewport_for_layer(layer) == viewport.0) else {
             continue;
         };
-        // Both cameras see the same cube and light. Only the native camera follows the window's lifetime.
+        // Both cameras see the same cube. The native camera follows the window's lifetime.
         let scene = (RenderLayers::layer(layer), SceneCamera(viewport.0));
         if viewport.0 == mapped_viewport() {
             commands.spawn((
@@ -823,7 +821,7 @@ mod tests {
     fn reopening_a_deferred_viewport_reuses_the_image_scene() {
         let mut app = App::new();
         app.init_resource::<Assets<Mesh>>()
-            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<SceneMaterial>>()
             .init_resource::<Assets<Image>>()
             .insert_resource(ImageTargetHandle(Arc::new(Mutex::new(None))))
             .init_resource::<ImageSceneInput>()

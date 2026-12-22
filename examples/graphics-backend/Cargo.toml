@@ -10,5 +10,8 @@ bevy_render = { version = "=0.20.1", features = ["gles"] }
 egui = { version = "0.38.1", features = ["default_fonts"] }
 egui-bevy = { path = "../.." }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+egui-bevy = { path = "../..", features = ["gl-pbr"] }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"

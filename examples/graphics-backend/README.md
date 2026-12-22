@@ -18,6 +18,8 @@ cargo run --manifest-path examples/graphics-backend/Cargo.toml -- --backend gl
 
 DX12 is Windows-only. The app logs the selected adapter and backend. It sets `RUST_BACKTRACE=full` to help capture diagnostic panics.
 
-## Reported observations
+The native backends use the same 3D cube in the mapped inspector. Over the scene outside the egui controls, left-drag moves the cube, right-drag rotates it, and scrolling changes its size. The default scene uses a simple diffuse shader for a faster first frame. Pass `--pbr` to compare the backends with Bevy's standard PBR material and a scene light.
 
-In the user's tests, DX12 ran well for a long time, Vulkan stopped after a few minutes, and GL exited shortly after startup. These are observations for the user's machine, not guarantees about other systems. An earlier DX12 surface error occurred when the user closed the app and is not treated as a DX12 failure.
+`EguiBevyGlPbrPlugin` checks the GL device's point-shadow comparison sampling and depth texture gathering. It disables each effect only when its shader operation is unsupported. The example prints each of wgpu's recurring GL shadow texture view messages once per run.
+
+The app preserves `--pbr` when a backend button restarts it.

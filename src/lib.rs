@@ -31,6 +31,10 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicBool},
 };
 
+#[cfg(all(feature = "gl-pbr", not(target_arch = "wasm32")))]
+mod gl_pbr;
+#[cfg(all(feature = "gl-pbr", not(target_arch = "wasm32")))]
+pub use gl_pbr::EguiBevyGlPbrPlugin;
 mod input;
 mod pointer;
 pub use pointer::{EguiWindowPointerInput, EguiWindowPointerInputs};
@@ -60,10 +64,7 @@ pub fn default_render_plugin() -> bevy::render::RenderPlugin {
     #[cfg(not(all(target_os = "windows", not(target_arch = "wasm32"))))]
     let settings = WgpuSettings::default();
 
-    bevy::render::RenderPlugin {
-        render_creation: RenderCreation::Automatic(Box::new(settings)),
-        ..default()
-    }
+    render_plugin_with_settings(settings)
 }
 
 /// Graphics backend selection for [`render_plugin_with_backend`].
@@ -84,6 +85,7 @@ pub enum RenderBackend {
 /// platforms, and Vulkan on other native platforms. On WebAssembly, Bevy's defaults are kept.
 /// Explicit selections override `WGPU_BACKEND`. The selected backend must be enabled by the
 /// application's Bevy features; native GL may also require a compatible ANGLE setup.
+/// Windows GL uses synchronous pipeline compilation to limit contention on the WGL context.
 pub fn render_plugin_with_backend(backend: RenderBackend) -> bevy::render::RenderPlugin {
     use bevy::render::settings::Backends;
 
@@ -114,8 +116,17 @@ pub fn render_plugin_with_backend(backend: RenderBackend) -> bevy::render::Rende
         RenderBackend::Gl => settings.backends = Some(Backends::GL),
     }
 
+    render_plugin_with_settings(settings)
+}
+
+fn render_plugin_with_settings(settings: WgpuSettings) -> bevy::render::RenderPlugin {
+    // WGL has a shared context with a short lock timeout. Avoid compiling
+    // pipelines on background workers while the render thread uses it.
+    let synchronous_pipeline_compilation = cfg!(target_os = "windows")
+        && settings.backends == Some(bevy::render::settings::Backends::GL);
     bevy::render::RenderPlugin {
         render_creation: RenderCreation::Automatic(Box::new(settings)),
+        synchronous_pipeline_compilation,
         ..default()
     }
 }
