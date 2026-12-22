@@ -125,7 +125,7 @@ fn run_app(backend: RenderBackend, #[cfg(not(target_arch = "wasm32"))] use_pbr: 
     let plugin = EguiBevyPlugin::new(move |ctx| show_viewports_ui(ctx, mapped, automatic));
 
     let render_plugin = render_plugin_with_backend(backend);
-    let plugins = DefaultPlugins
+    let plugins = egui_bevy::default_plugins()
         .set(WindowPlugin {
             primary_window: Some(Window {
                 title: "egui-bevy multi-viewport root".into(),
@@ -140,11 +140,6 @@ fn run_app(backend: RenderBackend, #[cfg(not(target_arch = "wasm32"))] use_pbr: 
             ..default()
         })
         .set(render_plugin);
-    #[cfg(not(target_arch = "wasm32"))]
-    let plugins = plugins.set(bevy::log::LogPlugin {
-        fmt_layer: egui_bevy::render_log_layer,
-        ..default()
-    });
     let mut app = App::new();
     app.add_plugins(plugins);
     #[cfg(not(target_arch = "wasm32"))]

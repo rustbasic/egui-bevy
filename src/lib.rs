@@ -1,6 +1,6 @@
 //! Integration between egui and Bevy Core2d and Core3d.
 use bevy::{
-    app::{App, Plugin},
+    app::{App, Plugin, PluginGroupBuilder},
     camera::NormalizedRenderTarget,
     clipboard::Clipboard,
     core_pipeline::{Core2d, Core2dSystems, Core3d, Core3dSystems},
@@ -50,6 +50,20 @@ mod viewport_commands;
 mod web_canvas_glyphs;
 #[cfg(target_arch = "wasm32")]
 mod web_input;
+
+/// Builds Bevy's [`DefaultPlugins`] with egui-bevy's console log filter on native platforms.
+///
+/// Add this group before [`EguiBevyPlugin`]. It accepts the same plugin overrides
+/// as Bevy's default group, such as setting a window or renderer plugin.
+pub fn default_plugins() -> PluginGroupBuilder {
+    let plugins = DefaultPlugins.build();
+    #[cfg(not(target_arch = "wasm32"))]
+    let plugins = plugins.set(bevy::log::LogPlugin {
+        fmt_layer: render_log_layer,
+        ..default()
+    });
+    plugins
+}
 
 /// Creates Bevy's default render plugin, preferring DX12 on Windows Native.
 ///
