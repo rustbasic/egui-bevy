@@ -90,6 +90,9 @@ pub(super) fn collect_input(
     mut pointer_states: ResMut<EguiWindowPointerStates>,
     mut clipboard: ResMut<Clipboard>,
     windows: Query<(Entity, &Window, Option<&EguiViewport>)>,
+    #[cfg(target_os = "windows")] layered_targets: Query<
+        &super::transparent_viewport::LayeredTarget,
+    >,
     primary_window: Query<Entity, With<PrimaryWindow>>,
     mut touch_events: MessageReader<TouchInput>,
     mut cursor_moved: MessageReader<CursorMoved>,
@@ -116,10 +119,17 @@ pub(super) fn collect_input(
             } else {
                 Some(egui::ViewportId::ROOT)
             }?;
+            let size = [window.physical_width(), window.physical_height()];
+            #[cfg(target_os = "windows")]
+            let size = layered_targets
+                .get(entity)
+                .ok()
+                .and_then(super::transparent_viewport::LayeredTarget::physical_size)
+                .unwrap_or(size);
             Some((
                 entity,
                 viewport_id,
-                [window.physical_width(), window.physical_height()],
+                size,
                 window.scale_factor(),
                 window.cursor_position(),
                 window.focused,

@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.10]
+
+- Add opt-in transparent native Deferred Viewports with `ViewportBuilder::with_transparent(true)`. The library creates the window and a camera with a transparent background.
+- Use a borderless Windows layered window when the native surface lacks alpha compositing. Present the Bevy scene and egui overlay together with per-pixel transparency and preserve the UI layout when minimizing and restoring the window.
+- Add **Transparent Preview** to the [multi-viewport example](examples/multi-viewport) to demonstrate transparency and window controls.
+
 ## [0.5.9]
 
 - Add `EguiImagePointerInput` for interactive camera images in egui. It reports drag motion, wheel events, and normalized image coordinates while respecting overlay controls.
@@ -54,6 +60,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.10]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.10
 [0.5.9]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.9
 [0.5.8]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.8
 [0.5.7]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.7

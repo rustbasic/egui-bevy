@@ -1,0 +1,458 @@
+use bevy::{
+    camera::RenderTarget,
+    prelude::*,
+    render::{
+        gpu_readback::{Readback, ReadbackComplete},
+        render_resource::{TextureFormat, TextureUsages},
+        renderer::RenderDevice,
+    },
+    window::RawHandleWrapper,
+};
+use raw_window_handle::RawWindowHandle;
+use std::{
+    collections::BTreeMap,
+    ffi::c_void,
+    io,
+    mem::size_of,
+    ptr::{NonNull, null, null_mut},
+};
+use windows_sys::Win32::{
+    Foundation::{GetLastError, HWND, POINT, RECT, SIZE, SetLastError},
+    Graphics::Gdi::{
+        AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+        CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC,
+        HGDIOBJ, RGBQUAD, SelectObject,
+    },
+    UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, IsIconic, SetWindowLongPtrW, ULW_ALPHA,
+        UpdateLayeredWindow, WS_EX_LAYERED,
+    },
+};
+
+#[derive(Default)]
+pub(super) struct LayeredWindows(BTreeMap<Entity, LayeredWindow>);
+
+impl LayeredWindows {
+    pub(super) fn add(&mut self, entity: Entity, handle: RawHandleWrapper) -> io::Result<()> {
+        self.0.insert(entity, LayeredWindow::new(handle)?);
+        Ok(())
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct LayeredTarget {
+    camera: Entity,
+    visible_after_first_frame: Option<bool>,
+    size: UVec2,
+    was_minimized: bool,
+    readback: Option<Entity>,
+    pixels: Option<Vec<u8>>,
+}
+
+impl LayeredTarget {
+    pub(super) fn new(camera: Entity, visible: bool) -> Self {
+        Self {
+            camera,
+            visible_after_first_frame: Some(visible),
+            size: UVec2::ZERO,
+            was_minimized: false,
+            readback: None,
+            pixels: None,
+        }
+    }
+
+    /// Keep egui's layout tied to the last usable render target while minimized.
+    pub(crate) fn physical_size(&self) -> Option<[u32; 2]> {
+        (self.size.min_element() > 0).then(|| self.size.to_array())
+    }
+
+    fn requested_size(&mut self, resolution: UVec2, client_size: Option<UVec2>) -> Option<UVec2> {
+        let Some(client_size) = client_size else {
+            self.was_minimized = true;
+            return None;
+        };
+        // The previous Bevy resolution may still be the minimized size on the restore frame.
+        // After that, honor Bevy's requested resolution, including programmatic resizes.
+        Some(if std::mem::take(&mut self.was_minimized) {
+            client_size
+        } else {
+            resolution
+        })
+    }
+}
+
+#[derive(Component)]
+struct LayeredReadback(Entity);
+
+pub(super) fn install(app: &mut App) {
+    app.world_mut().insert_non_send(LayeredWindows::default());
+    app.add_systems(Last, present);
+}
+
+pub(super) fn resize_targets(
+    mut commands: Commands,
+    mut windows: Query<(Entity, &Window, &mut LayeredTarget)>,
+    mut targets: Query<&mut RenderTarget, With<Camera>>,
+    images: Option<ResMut<Assets<Image>>>,
+    device: Option<Res<RenderDevice>>,
+    layers: NonSend<LayeredWindows>,
+) {
+    let (Some(device), Some(mut images)) = (device, images) else {
+        return;
+    };
+    let max_size = device.limits().max_texture_dimension_2d;
+    for (window_entity, window, mut target) in &mut windows {
+        let client_size = layers
+            .0
+            .get(&window_entity)
+            .and_then(LayeredWindow::client_size);
+        let Some(size) = target.requested_size(window.resolution.physical_size(), client_size)
+        else {
+            continue;
+        };
+        if size == target.size || size.min_element() == 0 || size.max_element() > max_size {
+            continue;
+        }
+        let Ok(mut camera_target) = targets.get_mut(target.camera) else {
+            continue;
+        };
+        let mut image =
+            Image::new_target_texture(size.x, size.y, TextureFormat::Rgba8UnormSrgb, None);
+        image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+        let image = images.add(image);
+        *camera_target = RenderTarget::Image(image.clone().into());
+        let readback = commands
+            .spawn((
+                ChildOf(window_entity),
+                Readback::texture(image),
+                LayeredReadback(window_entity),
+            ))
+            .observe(capture)
+            .id();
+        if let Some(previous) = target.readback.replace(readback) {
+            commands.entity(previous).despawn();
+        }
+        target.size = size;
+        target.pixels = None;
+    }
+}
+
+fn capture(
+    mut event: On<ReadbackComplete>,
+    requests: Query<&LayeredReadback>,
+    mut targets: Query<&mut LayeredTarget>,
+) {
+    if let Ok(request) = requests.get(event.entity)
+        && let Ok(mut target) = targets.get_mut(request.0)
+        && target.readback == Some(event.entity)
+    {
+        target.pixels = Some(std::mem::take(&mut event.event_mut().data));
+    }
+}
+
+fn present(
+    mut windows: Query<(&mut Window, &mut LayeredTarget)>,
+    mut layers: NonSendMut<LayeredWindows>,
+) {
+    layers.0.retain(|entity, layer| {
+        let Ok((mut window, mut target)) = windows.get_mut(*entity) else {
+            return false;
+        };
+        let Some(pixels) = target.pixels.take() else {
+            return true;
+        };
+        // Do not change the native window geometry while it is minimized.
+        if !layer.is_minimized() {
+            match layer.present(target.size, &pixels) {
+                Ok(()) => {
+                    layer.present_failed = false;
+                    if let Some(visible) = target.visible_after_first_frame.take() {
+                        window.visible = visible;
+                    }
+                }
+                Err(error) => {
+                    if !layer.present_failed {
+                        warn!("egui-bevy: could not present {}: {error}", window.title);
+                    }
+                    layer.present_failed = true;
+                }
+            }
+        }
+        true
+    });
+}
+
+struct LayeredWindow {
+    _handle: RawHandleWrapper,
+    hwnd: HWND,
+    bitmap: Option<Bitmap>,
+    present_failed: bool,
+}
+
+impl LayeredWindow {
+    fn new(handle: RawHandleWrapper) -> io::Result<Self> {
+        let RawWindowHandle::Win32(raw) = handle.get_window_handle() else {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "expected a Win32 window",
+            ));
+        };
+        let hwnd = raw.hwnd.get() as HWND;
+        ensure_layered_style(hwnd)?;
+        Ok(Self {
+            _handle: handle,
+            hwnd,
+            bitmap: None,
+            present_failed: false,
+        })
+    }
+
+    fn is_minimized(&self) -> bool {
+        // The retained handle keeps the winit window alive.
+        unsafe { IsIconic(self.hwnd) != 0 }
+    }
+
+    fn client_size(&self) -> Option<UVec2> {
+        if self.is_minimized() {
+            return None;
+        }
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        // Query the HWND directly so an intermediate minimized Bevy resolution cannot
+        // resize both the bitmap and egui after a restore.
+        if unsafe { GetClientRect(self.hwnd, &mut rect) } == 0 {
+            return None;
+        }
+        Some(UVec2::new(rect.right as u32, rect.bottom as u32))
+    }
+
+    fn present(&mut self, size: UVec2, rgba: &[u8]) -> io::Result<()> {
+        // Winit can rewrite styles when the window is shown or restored.
+        ensure_layered_style(self.hwnd)?;
+        let row_bytes = size.x as usize * 4;
+        let stride = RenderDevice::align_copy_bytes_per_row(row_bytes);
+        if rgba.len() != stride * size.y as usize {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unexpected readback size",
+            ));
+        }
+        if self
+            .bitmap
+            .as_ref()
+            .is_none_or(|bitmap| bitmap.size != size)
+        {
+            self.bitmap = Some(Bitmap::new(size)?);
+        }
+        let bitmap = self.bitmap.as_mut().unwrap();
+        let bgra = bitmap.pixels_mut();
+        for (output, input) in bgra
+            .chunks_exact_mut(row_bytes)
+            .zip(rgba.chunks_exact(stride))
+        {
+            write_bgra_row(output, &input[..row_bytes]);
+        }
+        let dimensions = SIZE {
+            cx: size.x as i32,
+            cy: size.y as i32,
+        };
+        let origin = POINT { x: 0, y: 0 };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        // The dedicated memory DC holds a top-down BGRA DIB. A null destination point
+        // keeps the position selected by Bevy's regular window controls.
+        if unsafe {
+            UpdateLayeredWindow(
+                self.hwnd,
+                0,
+                null(),
+                &dimensions,
+                bitmap.dc,
+                &origin,
+                0,
+                &blend,
+                ULW_ALPHA,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+fn ensure_layered_style(hwnd: HWND) -> io::Result<()> {
+    // Preserve the activation, hit testing, and taskbar styles chosen by winit.
+    unsafe {
+        let styles = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        if styles & WS_EX_LAYERED == 0 {
+            SetLastError(0);
+            if SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (styles | WS_EX_LAYERED) as isize) == 0
+                && GetLastError() != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+    }
+    Ok(())
+}
+
+struct Bitmap {
+    size: UVec2,
+    dc: HDC,
+    bitmap: HBITMAP,
+    previous: HGDIOBJ,
+    pixels: NonNull<u8>,
+}
+
+impl Bitmap {
+    fn new(size: UVec2) -> io::Result<Self> {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size.x as i32,
+                biHeight: -(size.y as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [RGBQUAD {
+                rgbBlue: 0,
+                rgbGreen: 0,
+                rgbRed: 0,
+                rgbReserved: 0,
+            }],
+        };
+        // Own the memory DC and its selected DIB until this bitmap is dropped.
+        unsafe {
+            let dc = CreateCompatibleDC(0);
+            if dc == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut pixels: *mut c_void = null_mut();
+            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut pixels, 0, 0);
+            let Some(pixels) = NonNull::new(pixels.cast()).filter(|_| bitmap != 0) else {
+                let error = io::Error::last_os_error();
+                if bitmap != 0 {
+                    DeleteObject(bitmap);
+                }
+                DeleteDC(dc);
+                return Err(error);
+            };
+            let previous = SelectObject(dc, bitmap);
+            if previous == 0 {
+                let error = io::Error::last_os_error();
+                DeleteObject(bitmap);
+                DeleteDC(dc);
+                return Err(error);
+            }
+            Ok(Self {
+                size,
+                dc,
+                bitmap,
+                previous,
+                pixels,
+            })
+        }
+    }
+
+    fn pixels_mut(&mut self) -> &mut [u8] {
+        let len = self.size.x as usize * self.size.y as usize * 4;
+        // A 32-bit DIB has no row padding. It is exclusively owned by this bitmap.
+        unsafe { std::slice::from_raw_parts_mut(self.pixels.as_ptr(), len) }
+    }
+}
+
+impl Drop for Bitmap {
+    fn drop(&mut self) {
+        // Deselect the owned bitmap before deleting it.
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
+fn write_bgra_row(bgra: &mut [u8], rgba: &[u8]) {
+    for (out, pixel) in bgra.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+        let [r, g, b, a] = [pixel[0], pixel[1], pixel[2], pixel[3]];
+        out.copy_from_slice(&[
+            layered_channel(b, a),
+            layered_channel(g, a),
+            layered_channel(r, a),
+            a,
+        ]);
+    }
+}
+
+fn layered_channel(encoded: u8, alpha: u8) -> u8 {
+    if alpha == 0 {
+        return 0;
+    }
+    if alpha == 255 {
+        return encoded;
+    }
+    // Bevy blends in linear light. The Win32 DIB expects premultiplied sRGB bytes.
+    let a = f32::from(alpha) / 255.0;
+    let encoded = f32::from(encoded) / 255.0;
+    let linear = if encoded <= 0.04045 {
+        encoded / 12.92
+    } else {
+        ((encoded + 0.055) / 1.055).powf(2.4)
+    };
+    let straight = (linear / a).min(1.0);
+    let encoded = if straight <= 0.0031308 {
+        straight * 12.92
+    } else {
+        1.055 * straight.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded * f32::from(alpha)).round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layered_pixels_use_premultiplied_bgra() {
+        let mut output = [0; 12];
+        write_bgra_row(
+            &mut output,
+            &[255, 100, 1, 0, 5, 10, 15, 255, 188, 0, 0, 128],
+        );
+        assert_eq!(output, [0, 0, 0, 0, 15, 10, 5, 255, 0, 0, 128, 128]);
+    }
+
+    #[test]
+    fn restore_preserves_the_client_size_and_later_resizes_work() {
+        let mut target = LayeredTarget::new(Entity::PLACEHOLDER, true);
+        let original = UVec2::new(420, 340);
+        let minimized = UVec2::new(160, 28);
+        let resized = UVec2::new(640, 480);
+        target.size = original;
+        assert_eq!(target.requested_size(minimized, None), None);
+        assert_eq!(target.physical_size(), Some([420, 340]));
+        assert_eq!(
+            target.requested_size(minimized, Some(original)),
+            Some(original)
+        );
+        assert_eq!(
+            target.requested_size(resized, Some(original)),
+            Some(resized)
+        );
+    }
+}
