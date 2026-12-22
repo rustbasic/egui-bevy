@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.4]
+
+- Fixed startup on native GL in the `graphics-backend` example by using a 2D scene in the mapped inspector.
+
 ## [0.5.3]
 
 - Preserve egui window sizes when minimizing and restoring native viewports.
@@ -22,6 +26,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.4]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.4
 [0.5.3]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.3
 [0.5.2]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.2
 [0.5.1]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.1

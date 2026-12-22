@@ -1,10 +1,11 @@
-use bevy::{
-    camera::visibility::RenderLayers,
-    light::cluster::GlobalClusterSettings,
-    prelude::*,
-};
-use egui_bevy::{render_plugin_with_backend, EguiBevyPlugin, RenderBackend};
+use bevy::{camera::visibility::RenderLayers, light::cluster::GlobalClusterSettings, prelude::*};
+use egui_bevy::{EguiBevyPlugin, RenderBackend, render_plugin_with_backend};
 
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::{
+    pbr::PbrPlugin,
+    render::settings::{Backends, RenderCreation},
+};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     process::Command,
@@ -109,27 +110,38 @@ fn run_app(backend: RenderBackend) {
     let plugin = EguiBevyPlugin::new(move |ctx| show_viewports_ui(ctx, mapped, automatic));
 
     let render_plugin = render_plugin_with_backend(backend);
+    #[cfg(not(target_arch = "wasm32"))]
+    let use_gl = matches!(
+        &render_plugin.render_creation,
+        RenderCreation::Automatic(settings) if settings.backends == Some(Backends::GL)
+    );
+    let plugins = DefaultPlugins
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "egui-bevy multi-viewport root".into(),
+                #[cfg(target_arch = "wasm32")]
+                canvas: Some("#bevy-canvas".into()),
+                #[cfg(target_arch = "wasm32")]
+                fit_canvas_to_parent: true,
+                #[cfg(target_arch = "wasm32")]
+                prevent_default_event_handling: false,
+                ..default()
+            }),
+            ..default()
+        })
+        .set(render_plugin);
+    #[cfg(not(target_arch = "wasm32"))]
+    let plugins = if use_gl {
+        // The GL adapter may lack the texture and shader features used by Bevy PBR.
+        plugins.disable::<PbrPlugin>()
+    } else {
+        plugins
+    };
 
     let mut app = App::new();
-    app.add_plugins(
-        DefaultPlugins
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "egui-bevy multi-viewport root".into(),
-                    #[cfg(target_arch = "wasm32")]
-                    canvas: Some("#bevy-canvas".into()),
-                    #[cfg(target_arch = "wasm32")]
-                    fit_canvas_to_parent: true,
-                    #[cfg(target_arch = "wasm32")]
-                    prevent_default_event_handling: false,
-                    ..default()
-                }),
-                ..default()
-            })
-            .set(render_plugin),
-    )
-    .add_plugins(plugin)
-    .add_systems(Startup, (disable_gpu_clustering, setup).chain());
+    app.add_plugins(plugins)
+        .add_plugins(plugin)
+        .add_systems(Startup, (disable_gpu_clustering, setup).chain());
 
     #[cfg(not(target_arch = "wasm32"))]
     app.insert_resource(BackendRestartReceiver(Mutex::new(restart_rx)))
@@ -285,9 +297,13 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
-    #[cfg(not(target_arch = "wasm32"))] mut standard_materials: ResMut<Assets<StandardMaterial>>,
+    #[cfg(not(target_arch = "wasm32"))] standard_materials: Option<
+        ResMut<Assets<StandardMaterial>>,
+    >,
 ) {
     commands.spawn((Camera2d, RenderLayers::layer(0)));
+    let rectangle = meshes.add(Rectangle::new(180.0, 120.0));
+    let rectangle_material = materials.add(Color::srgb(0.2, 0.65, 0.95));
 
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -301,28 +317,39 @@ fn setup(
             ))
             .id();
         let inspector_layer = RenderLayers::layer(1);
-        commands.spawn((
-            Camera3d::default(),
-            Transform::from_xyz(3.0, 2.5, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
-            inspector_layer.clone(),
-            bevy::camera::RenderTarget::Window(bevy::window::WindowRef::Entity(mapped_window)),
-        ));
-        commands.spawn((
-            Mesh3d(meshes.add(Cuboid::new(1.5, 1.5, 1.5))),
-            MeshMaterial3d(standard_materials.add(Color::srgb(0.2, 0.65, 0.95))),
-            Transform::from_xyz(0.0, 0.0, 0.0),
-            inspector_layer.clone(),
-        ));
-        commands.spawn((
-            PointLight::default(),
-            Transform::from_xyz(4.0, 6.0, 4.0),
-            inspector_layer,
-        ));
+        let target =
+            bevy::camera::RenderTarget::Window(bevy::window::WindowRef::Entity(mapped_window));
+        if let Some(mut standard_materials) = standard_materials {
+            commands.spawn((
+                Camera3d::default(),
+                Transform::from_xyz(3.0, 2.5, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
+                inspector_layer.clone(),
+                target,
+            ));
+            commands.spawn((
+                Mesh3d(meshes.add(Cuboid::new(1.5, 1.5, 1.5))),
+                MeshMaterial3d(standard_materials.add(Color::srgb(0.2, 0.65, 0.95))),
+                Transform::default(),
+                inspector_layer.clone(),
+            ));
+            commands.spawn((
+                PointLight::default(),
+                Transform::from_xyz(4.0, 6.0, 4.0),
+                inspector_layer,
+            ));
+        } else {
+            commands.spawn((Camera2d, inspector_layer.clone(), target));
+            commands.spawn((
+                Mesh2d(rectangle.clone()),
+                MeshMaterial2d(rectangle_material.clone()),
+                inspector_layer,
+            ));
+        }
     }
 
     commands.spawn((
-        Mesh2d(meshes.add(Rectangle::new(180.0, 120.0))),
-        MeshMaterial2d(materials.add(Color::srgb(0.2, 0.65, 0.95))),
+        Mesh2d(rectangle),
+        MeshMaterial2d(rectangle_material),
         Transform::from_xyz(-100.0, 0.0, 0.0),
         RenderLayers::layer(0),
     ));
@@ -336,6 +363,8 @@ fn automatic_viewport() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("automatic-preview")
 }
 
-fn disable_gpu_clustering(mut settings: ResMut<GlobalClusterSettings>) {
-    settings.gpu_clustering = None;
+fn disable_gpu_clustering(settings: Option<ResMut<GlobalClusterSettings>>) {
+    if let Some(mut settings) = settings {
+        settings.gpu_clustering = None;
+    }
 }
