@@ -124,6 +124,24 @@ fn show_root_viewport(
                 }
             });
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let id = egui::Id::from(transparent_viewport()).with("open");
+            let open = ctx
+                .data(|data| data.get_temp::<bool>(id))
+                .unwrap_or_default();
+            let label = if open {
+                "Close Transparent Preview"
+            } else {
+                "Open Transparent Preview"
+            };
+            if show_green_button(ui, label).clicked() {
+                ctx.data_mut(|data| data.insert_temp(id, !open));
+            }
+            if open && ui.button("Restore Transparent Preview").clicked() {
+                restore_native_viewport(ctx, transparent_viewport());
+            }
+        }
     });
 }
 
@@ -284,6 +302,8 @@ fn show_ui(
         &mut deferred_viewport_open,
         &mut image_target_open,
     );
+    #[cfg(not(target_arch = "wasm32"))]
+    show_transparent_preview(ctx);
     {
         let mut visibility = mapped_visibility.lock().unwrap();
         visibility.deferred_open = deferred_viewport_open;
@@ -417,6 +437,39 @@ fn show_ui(
             );
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn show_transparent_preview(context: &egui::Context) {
+    let viewport = transparent_viewport();
+    let open_id = egui::Id::from(viewport).with("open");
+    if !context
+        .data(|data| data.get_temp::<bool>(open_id))
+        .unwrap_or_default()
+    {
+        return;
+    }
+    const TITLE: &str = "Transparent Preview";
+    show_viewport_deferred_with_mode(
+        context,
+        viewport,
+        egui::ViewportBuilder::default()
+            .with_title(TITLE)
+            .with_inner_size([420.0, 340.0])
+            .with_transparent(true)
+            .with_decorations(false)
+            .with_always_on_top(),
+        ViewportDisplayMode::Deferred,
+        move |ui, _| {
+            egui::Window::new(TITLE).show(ui.ctx(), |ui| {
+                if ui.button("Close preview").clicked() {
+                    ui.ctx().data_mut(|data| data.insert_temp(open_id, false));
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                show_native_window_controls(ui, TITLE);
+            });
+        },
+    );
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -665,6 +718,11 @@ fn automatic_viewport() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("automatic-preview")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn transparent_viewport() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("transparent-preview")
+}
+
 fn scene_controls_viewport() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("embedded-window-demo")
 }
@@ -747,11 +805,16 @@ fn ensure_native_viewport_scenes(
     cameras: Query<(Entity, &EguiViewport), With<Camera>>,
 ) {
     for (window, viewport) in &windows {
-        let Some(layer) = (1..=3).find(|&layer| viewport_for_layer(layer) == viewport.0) else {
+        let scene_id = if viewport.0 == transparent_viewport() {
+            automatic_viewport()
+        } else {
+            viewport.0
+        };
+        let Some(layer) = (1..=3).find(|&layer| viewport_for_layer(layer) == scene_id) else {
             continue;
         };
         // Both cameras see the same cube. The native camera follows the window's lifetime.
-        let scene = (RenderLayers::layer(layer), SceneCamera(viewport.0));
+        let scene = (RenderLayers::layer(layer), SceneCamera(scene_id));
         if viewport.0 == mapped_viewport() {
             commands.spawn((
                 Camera3d::default(),
@@ -795,6 +858,12 @@ fn control_scenes(
             viewport.0
         } else {
             continue;
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let viewport = if viewport == transparent_viewport() {
+            automatic_viewport()
+        } else {
+            viewport
         };
         if let Some(keys) = keyboard_inputs.get(window) {
             for (key, step) in [(KeyCode::KeyA, -25.0), (KeyCode::KeyD, 25.0)] {

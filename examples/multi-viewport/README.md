@@ -13,6 +13,8 @@ Expand **Camera preview** in a Deferred Viewport to display its Bevy camera text
 
 In a native Deferred Viewport, expand **Window controls** to change its title or size, minimize or maximize it, or move it to the X and Y coordinates in egui points. Use **Restore Deferred Viewport** in the Root Viewport to bring back a minimized window. The controls also let you restore a maximized window or request focus for the Root Viewport.
 
+Select **Open Transparent Preview** in the Root Viewport to show the green cube and its controls against the desktop. The example uses `ViewportBuilder::with_transparent(true)`. On Windows, when the window surface offers no alpha compositing, the library presents the same view in a layered window.
+
 ## Run natively
 
 From this directory, run:

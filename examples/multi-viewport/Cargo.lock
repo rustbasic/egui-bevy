@@ -2568,16 +2568,18 @@ dependencies = [
 
 [[package]]
 name = "egui-bevy"
-version = "0.5.9"
+version = "0.5.10"
 dependencies = [
  "bevy",
  "egui",
  "egui-wgpu",
  "egui_system_font_provider",
+ "raw-window-handle",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

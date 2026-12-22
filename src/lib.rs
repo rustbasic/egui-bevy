@@ -45,6 +45,8 @@ pub use pointer::{EguiImagePointerInput, EguiWindowPointerInput, EguiWindowPoint
 mod render_log;
 #[cfg(not(target_arch = "wasm32"))]
 pub use render_log::{gl_shadow_view_log_layer, render_log_layer};
+#[cfg(not(target_arch = "wasm32"))]
+mod transparent_viewport;
 mod ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod viewport_commands;
@@ -377,6 +379,9 @@ pub enum ViewportDisplayMode {
 ///
 /// The Context-wide embed setting is restored after registering the viewport. On WebAssembly,
 /// viewports are always embedded because separate native windows are unavailable.
+/// For a library-created native window, use `ViewportBuilder::with_transparent(true)` to
+/// opt into per-pixel alpha compositing. On Windows, surfaces without an alpha mode use a
+/// layered window fed by the viewport camera and its egui overlay.
 /// Native Bevy windows handle `ViewportCommand::Title`, `InnerSize`, `OuterPosition`,
 /// `Minimized`, `Maximized`, and `Focus`, subject to window manager support.
 pub fn show_viewport_deferred_with_mode(
@@ -447,7 +452,12 @@ pub fn show_window_in_ui<R>(
         .show(ctx, add_contents)
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
+#[cfg_attr(
+    target_os = "windows",
+    derive(bevy::render::extract_component::ExtractComponent)
+)]
+#[cfg_attr(target_os = "windows", extract_app(RenderApp))]
 pub(crate) struct AutoViewportCamera(Entity);
 
 fn create_context(shared_viewports: bool) -> egui::Context {
@@ -670,6 +680,9 @@ impl Plugin for EguiBevyPlugin {
         web_input::install();
         render_app.add_systems(Core2d, render_egui.after(Core2dSystems::PostProcess));
         render_app.add_systems(Core3d, render_egui.after(Core3dSystems::PostProcess));
+
+        #[cfg(not(target_arch = "wasm32"))]
+        transparent_viewport::install(app);
     }
 }
 
@@ -730,7 +743,12 @@ struct EguiRenderCache {
 }
 
 fn render_egui(
-    view: ViewQuery<(&ViewTarget, &ExtractedCamera, &MainEntity)>,
+    view: ViewQuery<(
+        &ViewTarget,
+        &ExtractedCamera,
+        &MainEntity,
+        Option<&AutoViewportCamera>,
+    )>,
     mut render_context: RenderContext,
     render_device: Res<RenderDevice>,
     render_queue: Res<bevy::render::renderer::RenderQueue>,
@@ -756,7 +774,7 @@ fn render_egui(
         render_states.0.contains_key(entity) || camera_render_states.0.contains_key(entity)
     });
 
-    let (target, camera, main_entity) = view.into_inner();
+    let (target, camera, main_entity, auto_viewport) = view.into_inner();
     let (target_entity, state, image_size) = match camera.target.as_ref() {
         Some(NormalizedRenderTarget::Window(window)) => {
             let entity = window.entity();
@@ -766,14 +784,21 @@ fn render_egui(
             (entity, state, None)
         }
         Some(NormalizedRenderTarget::Image(_)) => {
-            let entity = main_entity.id();
-            let Some(state) = camera_render_states.0.get(&entity) else {
-                return;
-            };
-            let Some(size) = camera.physical_target_size else {
-                return;
-            };
-            (entity, state, Some([size.x, size.y]))
+            if let Some(AutoViewportCamera(window)) = auto_viewport {
+                let Some(state) = render_states.0.get(window) else {
+                    return;
+                };
+                (*window, state, None)
+            } else {
+                let entity = main_entity.id();
+                let Some(state) = camera_render_states.0.get(&entity) else {
+                    return;
+                };
+                let Some(size) = camera.physical_target_size else {
+                    return;
+                };
+                (entity, state, Some([size.x, size.y]))
+            }
         }
         _ => return,
     };

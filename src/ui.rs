@@ -379,15 +379,42 @@ pub(super) fn run_ui(
             if let Some(visible) = viewport.builder.visible {
                 window.visible = visible;
             }
-            let window_entity = commands.spawn((window, EguiViewport(viewport_id))).id();
-            commands.spawn((
-                Camera3d::default(),
-                // Generated egui viewports must not render unrelated Bevy scene layers.
-                RenderLayers::none(),
-                RenderTarget::Window(WindowRef::Entity(window_entity)),
-                AutoViewportCamera(window_entity),
-                EguiViewport(viewport_id),
-            ));
+            let transparent = viewport.builder.transparent == Some(true);
+            let mut cursor = bevy::window::CursorOptions::default();
+            let visible = window.visible;
+            if transparent {
+                super::transparent_viewport::configure_window(
+                    &mut window,
+                    &mut cursor,
+                    &viewport.builder,
+                );
+            }
+            let window_entity = commands
+                .spawn((window, cursor, EguiViewport(viewport_id)))
+                .id();
+            let camera = commands
+                .spawn((
+                    Camera3d::default(),
+                    Camera {
+                        clear_color: if transparent {
+                            bevy::camera::ClearColorConfig::Custom(Color::NONE)
+                        } else {
+                            default()
+                        },
+                        ..default()
+                    },
+                    // Generated egui viewports must not render unrelated Bevy scene layers.
+                    RenderLayers::none(),
+                    RenderTarget::Window(WindowRef::Entity(window_entity)),
+                    AutoViewportCamera(window_entity),
+                    EguiViewport(viewport_id),
+                ))
+                .id();
+            if transparent {
+                commands.entity(window_entity).insert(
+                    super::transparent_viewport::PendingTransparentViewport::new(camera, visible),
+                );
+            }
             states.auto_viewports.insert(viewport_id, window_entity);
         }
     }
