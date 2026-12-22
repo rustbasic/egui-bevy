@@ -156,7 +156,11 @@ pub(super) fn run_ui(
                 &ui.context,
                 &ui.image_texture_ids,
                 ui.pixels_per_point,
-                || ui.context.run_ui(input, |ctx| (ui.ui)(ctx)),
+                || {
+                    ui.context.run_ui(input, |root| {
+                        ui.keyboard_capture.run(&ui.context, || (ui.ui)(root));
+                    })
+                },
             );
             #[cfg(not(target_arch = "wasm32"))]
             super::viewport_commands::queue_viewport_commands(
@@ -246,17 +250,16 @@ pub(super) fn run_ui(
         viewports.insert(ui.viewport_id, info);
     }
 
-    let root_input = {
-        let ui = states
-            .windows
-            .get_mut(&primary)
-            .expect("root window exists");
-        make_raw_input(ui, viewports)
-    };
+    let root_ui = states
+        .windows
+        .get_mut(&primary)
+        .expect("root window exists");
+    let root_input = make_raw_input(root_ui, viewports);
     let root_packet = run_image_texture_frame(&context, &root_texture_ids, root_scale, || {
-        context.run_ui(root_input, |ctx| {
-            let callback = states.callback.as_ref().expect("UI callback exists");
-            callback(ctx);
+        context.run_ui(root_input, |root| {
+            root_ui
+                .keyboard_capture
+                .run(&context, || (root_ui.ui)(root));
         })
     });
     let root_pointer = EguiPointerState {
@@ -423,10 +426,11 @@ pub(super) fn run_ui(
         );
         let input = make_raw_input(ui, child_viewports);
         let mut pointer = EguiPointerState::default();
+        let keyboard_capture = &mut ui.keyboard_capture;
         let packet =
             run_image_texture_frame(&context, &ui.image_texture_ids, ui.pixels_per_point, || {
                 context.run_ui(input, |ui| {
-                    callback(ui);
+                    keyboard_capture.run(&context, || callback(ui));
                     // run_ui restores the parent viewport afterward.
                     pointer = EguiPointerState {
                         pointer_over_egui: context.is_pointer_over_egui(),

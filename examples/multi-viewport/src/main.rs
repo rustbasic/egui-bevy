@@ -1,8 +1,8 @@
 use bevy::{camera::visibility::RenderLayers, prelude::*, render::render_resource::TextureFormat};
 use egui_bevy::{
-    EguiBevyPlugin, EguiBevySet, EguiViewport, EguiWindowPointerInputs, RenderBackend,
-    ViewportDisplayMode, render_plugin_with_backend, request_image_texture,
-    show_viewport_deferred_with_mode, show_window_in_ui,
+    EguiBevyPlugin, EguiBevySet, EguiImagePointerInput, EguiViewport, EguiWindowKeyboardInputs,
+    EguiWindowPointerInputs, RenderBackend, ViewportDisplayMode, render_plugin_with_backend,
+    request_image_texture, show_viewport_deferred_with_mode, show_window_in_ui,
 };
 use std::sync::{Arc, Mutex};
 
@@ -91,17 +91,20 @@ fn run_app() {
         .run();
 }
 
-fn show_viewport_window(
+fn show_root_viewport(
     ctx: &egui::Context,
-    title: &str,
-    id: egui::Id,
-    description: &str,
-    hint: &str,
+    #[cfg(not(target_arch = "wasm32"))] viewport_ids: [egui::ViewportId; 3],
     deferred_viewport_open: &mut [bool; 3],
     image_target_open: &mut [bool; 3],
 ) {
-    egui::Window::new(title).show(ctx, |ui| {
-        show_viewport_contents(ui, id, description, hint);
+    egui::Window::new("Root Viewport").show(ctx, |ui| {
+        show_viewport_contents(
+            ui,
+            egui::Id::unique("primary_text_edit"),
+            "Blue 3D box: left-drag to move, right-drag to orbit, and scroll to resize.",
+            "Enter primary notes...",
+        );
+        ui.label("A / D: move the box left or right.");
         ui.separator();
         for (index, name) in ["Mapped Inspector", "Automatic Preview", "Scene Controls"]
             .into_iter()
@@ -114,6 +117,11 @@ fn show_viewport_window(
                     &mut deferred_viewport_open[index],
                     &mut image_target_open[index],
                 );
+                #[cfg(not(target_arch = "wasm32"))]
+                if deferred_viewport_open[index] && ui.button("Restore Deferred Viewport").clicked()
+                {
+                    restore_native_viewport(ctx, viewport_ids[index]);
+                }
             });
         }
     });
@@ -177,7 +185,7 @@ fn show_image_target_viewport(
     image: &Handle<Image>,
     panel_title: &'static str,
     panel: impl Fn(&mut egui::Ui) + Send + Sync + 'static,
-    input: impl Fn(SceneAction) + Send + Sync + 'static,
+    input: impl Fn(EguiImagePointerInput) + Send + Sync + 'static,
 ) {
     let image = image.clone();
     show_viewport_deferred_with_mode(
@@ -217,7 +225,7 @@ fn show_image_target_viewport(
                     .default_width(228.0),
                 &panel,
             );
-            collect_image_input(&response, &input);
+            input(EguiImagePointerInput::from_response(&response));
         },
     );
 }
@@ -269,12 +277,10 @@ fn show_ui(
         egui::ViewportId::from_hash_of("automatic-image-target"),
         egui::ViewportId::from_hash_of("embedded-image-target"),
     ];
-    show_viewport_window(
+    show_root_viewport(
         ctx,
-        "Root Viewport",
-        egui::Id::unique("primary_text_edit"),
-        "Blue 3D box: left-drag to move, right-drag to orbit, and scroll to resize.",
-        "Enter primary notes...",
+        #[cfg(not(target_arch = "wasm32"))]
+        viewport_ids,
         &mut deferred_viewport_open,
         &mut image_target_open,
     );
@@ -347,7 +353,32 @@ fn show_ui(
                 image,
                 panel_title,
                 panel.clone(),
-                move |action| input.0.lock().unwrap().push((viewport, action)),
+                move |pointer| {
+                    let movement = pointer.drag_motion(egui::PointerButton::Primary);
+                    let orbit = pointer.drag_motion(egui::PointerButton::Secondary);
+                    if movement == egui::Vec2::ZERO
+                        && orbit == egui::Vec2::ZERO
+                        && pointer.wheel.is_empty()
+                    {
+                        return;
+                    }
+                    let mut actions = input.0.lock().unwrap();
+                    if movement != egui::Vec2::ZERO {
+                        actions.push((
+                            viewport,
+                            SceneAction::Move(Vec2::new(movement.x, movement.y)),
+                        ));
+                    }
+                    if orbit != egui::Vec2::ZERO {
+                        actions.push((viewport, SceneAction::Orbit(Vec2::new(orbit.x, orbit.y))));
+                    }
+                    actions.extend(
+                        pointer
+                            .wheel
+                            .into_iter()
+                            .map(|(_, delta)| (viewport, SceneAction::Resize(delta.y))),
+                    );
+                },
             );
         }
         if deferred_viewport_open[index] {
@@ -377,6 +408,7 @@ fn show_ui(
                     } else {
                         egui::Window::new(panel_title).show(ui.ctx(), |ui| {
                             contents(ui);
+                            ui.label("A / D: move the box left or right.");
                             #[cfg(not(target_arch = "wasm32"))]
                             show_native_window_controls(ui, deferred_title);
                         });
@@ -390,19 +422,58 @@ fn show_ui(
 #[cfg(not(target_arch = "wasm32"))]
 fn show_native_window_controls(ui: &mut egui::Ui, title: &str) {
     ui.collapsing("Window controls", |ui| {
+        use egui::ViewportCommand;
+
         if ui.button("Change window title").clicked() {
             ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::Title(format!("{title} — Renamed")));
+                .send_viewport_cmd(ViewportCommand::Title(format!("{title} — Renamed")));
         }
         if ui.button("Set window size to 640 × 480").clicked() {
             ui.ctx()
-                .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(640.0, 480.0)));
+                .send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(640.0, 480.0)));
         }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Minimize").clicked() {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
+            }
+            if ui.button("Maximize").clicked() {
+                ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(true));
+            }
+            if ui.button("Restore").clicked() {
+                restore_native_viewport(ui.ctx(), ui.ctx().viewport_id());
+            }
+        });
+
+        let position_id = ui.make_persistent_id("window-position");
+        let mut position = ui
+            .ctx()
+            .data(|data| data.get_temp::<[i32; 2]>(position_id))
+            .unwrap_or([100, 100]);
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::DragValue::new(&mut position[0]).prefix("X "));
+            ui.add(egui::DragValue::new(&mut position[1]).prefix("Y "));
+            if ui.button("Move window").clicked() {
+                ui.ctx()
+                    .send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(
+                        position[0] as f32,
+                        position[1] as f32,
+                    )));
+            }
+        });
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(position_id, position));
+
         if ui.button("Focus Root Viewport").clicked() {
             ui.ctx()
-                .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+                .send_viewport_cmd_to(egui::ViewportId::ROOT, ViewportCommand::Focus);
         }
     });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn restore_native_viewport(context: &egui::Context, viewport: egui::ViewportId) {
+    context.send_viewport_cmd_to(viewport, egui::ViewportCommand::Minimized(false));
+    context.send_viewport_cmd_to(viewport, egui::ViewportCommand::Maximized(false));
 }
 
 fn show_viewport_contents(ui: &mut egui::Ui, id: egui::Id, description: &str, hint: &str) {
@@ -701,35 +772,10 @@ fn ensure_native_viewport_scenes(
 #[cfg(target_arch = "wasm32")]
 fn ensure_native_viewport_scenes() {}
 
-fn collect_image_input(response: &egui::Response, emit: impl Fn(SceneAction)) {
-    if response.ctx.current_pass_index() != 0 {
-        return;
-    }
-    let motion = response.drag_motion();
-    if motion != egui::Vec2::ZERO {
-        let delta = Vec2::new(motion.x, motion.y);
-        if response.dragged_by(egui::PointerButton::Primary) {
-            emit(SceneAction::Move(delta));
-        }
-        if response.dragged_by(egui::PointerButton::Secondary) {
-            emit(SceneAction::Orbit(delta));
-        }
-    }
-
-    if response.hovered() {
-        response.ctx.input(|input| {
-            for event in &input.events {
-                if let egui::Event::MouseWheel { delta, .. } = event {
-                    emit(SceneAction::Resize(delta.y));
-                }
-            }
-        });
-    }
-}
-
 fn control_scenes(
     image_input: Res<ImageSceneInput>,
     pointer_inputs: Res<EguiWindowPointerInputs>,
+    keyboard_inputs: Res<EguiWindowKeyboardInputs>,
     windows: Query<
         (
             Entity,
@@ -750,6 +796,13 @@ fn control_scenes(
         } else {
             continue;
         };
+        if let Some(keys) = keyboard_inputs.get(window) {
+            for (key, step) in [(KeyCode::KeyA, -25.0), (KeyCode::KeyD, 25.0)] {
+                if keys.just_pressed(key) {
+                    actions.push((viewport, SceneAction::Move(Vec2::new(step, 0.0))));
+                }
+            }
+        }
         let Some(input) = pointer_inputs.get(window) else {
             continue;
         };
@@ -826,6 +879,7 @@ mod tests {
             .insert_resource(ImageTargetHandle(Arc::new(Mutex::new(None))))
             .init_resource::<ImageSceneInput>()
             .init_resource::<EguiWindowPointerInputs>()
+            .init_resource::<EguiWindowKeyboardInputs>()
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
@@ -882,105 +936,6 @@ mod tests {
                 world.despawn(camera);
                 world.despawn(window);
             }
-        }
-    }
-
-    #[test]
-    fn image_input_reaches_the_scene_only_outside_the_menu() {
-        use egui::{Event, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
-        use std::cell::RefCell;
-
-        let context = egui::Context::default();
-        let actions = RefCell::new(Vec::new());
-        let mut bounds = Rect::NOTHING;
-        let mut frame = |events: Vec<Event>| {
-            let mut output = context.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 500.0))),
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    egui::Window::new("Image target")
-                        .fixed_pos(pos2(20.0, 20.0))
-                        .show(ui.ctx(), |ui| {
-                            let (rect, response) =
-                                ui.allocate_exact_size(vec2(320.0, 240.0), egui::Sense::drag());
-                            bounds = rect;
-                            show_window_in_ui(
-                                ui,
-                                rect,
-                                "menu",
-                                egui::Window::new("Menu")
-                                    .fixed_pos(Pos2::ZERO)
-                                    .fixed_size(vec2(120.0, 80.0)),
-                                |ui| {
-                                    ui.label("Menu content");
-                                },
-                            );
-                            collect_image_input(&response, |input| {
-                                actions.borrow_mut().push(input)
-                            });
-                        });
-                },
-            );
-            output.textures_delta.clear();
-            (bounds, actions.take())
-        };
-
-        let mut canvas = Rect::NOTHING;
-        for _ in 0..4 {
-            canvas = frame(vec![]).0;
-        }
-        let image = canvas.max - vec2(35.0, 40.0);
-        let menu = canvas.min + vec2(30.0, 50.0);
-        let wheel = || Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Line,
-            delta: vec2(0.0, 2.0),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Unknown,
-            modifiers: Modifiers::NONE,
-        };
-        let button = |pos, button, pressed| Event::PointerButton {
-            pos,
-            button,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-
-        frame(vec![Event::PointerMoved(menu)]);
-        assert!(frame(vec![wheel()]).1.is_empty());
-        frame(vec![button(menu, PointerButton::Primary, true)]);
-        assert!(
-            frame(vec![Event::PointerMoved(menu + vec2(8.0, 3.0))])
-                .1
-                .is_empty()
-        );
-        frame(vec![button(menu, PointerButton::Primary, false)]);
-
-        frame(vec![Event::PointerMoved(image)]);
-        assert!(matches!(
-            frame(vec![wheel()]).1.as_slice(),
-            [SceneAction::Resize(2.0)]
-        ));
-        for mouse_button in [PointerButton::Primary, PointerButton::Secondary] {
-            frame(vec![button(image, mouse_button, true)]);
-            let delta = vec2(20.0, 15.0);
-            let inputs = frame(vec![
-                Event::PointerMoved(image + vec2(5.0, 3.0)),
-                Event::MouseMoved(delta),
-            ])
-            .1;
-            assert!(matches!(
-                (mouse_button, inputs.as_slice()),
-                (PointerButton::Primary, [SceneAction::Move(delta)]) |
-                (PointerButton::Secondary, [SceneAction::Orbit(delta)])
-                    if *delta == Vec2::new(20.0, 15.0)
-            ));
-            frame(vec![
-                button(image, mouse_button, false),
-                Event::PointerMoved(image),
-            ]);
         }
     }
 }

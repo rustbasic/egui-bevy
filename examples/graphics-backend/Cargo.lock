@@ -2569,7 +2569,7 @@ dependencies = [
 
 [[package]]
 name = "egui-bevy"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "bevy",
  "egui",

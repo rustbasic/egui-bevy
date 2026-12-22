@@ -186,6 +186,7 @@ pub(super) fn collect_input(
                 last_mouse_cursor: None,
                 image_texture_ids: Default::default(),
                 focused: *focused,
+                keyboard_capture: Default::default(),
                 active_touches: BTreeSet::new(),
                 pointer_touch_id: None,
                 size_in_pixels: *size,
@@ -201,6 +202,7 @@ pub(super) fn collect_input(
         state.pixels_per_point = *scale;
         state.events.clear();
         state.focused = *focused;
+        state.keyboard_capture.begin_frame();
         if state.active_touches.is_empty() {
             state.cursor = cursor.map(|p| egui::pos2(p.x, p.y));
             state.last_mouse_cursor = state.cursor.or(state.last_mouse_cursor);
