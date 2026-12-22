@@ -193,6 +193,7 @@ pub(super) fn collect_input(
                 events: Vec::new(),
                 pending_clipboard_read: None,
                 cursor: None,
+                cursor_icon: egui::CursorIcon::Default,
                 last_mouse_cursor: None,
                 image_texture_ids: Default::default(),
                 focused: *focused,
