@@ -12,24 +12,15 @@ A small integration between egui and Bevy.
 
 [IQPush](https://rustbasic.github.io/iqpush/) is a Sokoban-style game built with egui-bevy. [Play the live demo](https://rustbasic.github.io/iqpush/) | [GitHub project](https://github.com/rustbasic/iqpush).
 
-## What's new in 0.5.1
+## Changelog
 
-- Use `EguiWindowPointerInputs` to read mouse and touch input filtered by egui for each Bevy window. Multi-window apps that relied on filtering Bevy's global pointer input should switch to this resource.
-- Display Bevy images in native deferred viewports with `request_image_texture()`.
-- Set a native viewport's title or size and request focus using egui's viewport commands.
-- Fixed a rendering error when resizing a native viewport to a smaller size.
-
-## What's new in 0.5.0
-
-- Use `show_viewport_deferred_with_mode()` to choose an embedded viewport inside its parent or a deferred viewport in a native Bevy window. On WebAssembly, deferred viewports are embedded.
-- Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
-- The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
+See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## Dependencies
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.5.0–0.5.2 | 0.38.1 | ^0.20.0 |
+| 0.5.0–0.5.3 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
