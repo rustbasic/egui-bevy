@@ -162,6 +162,7 @@ pub(super) fn run_ui(
                     })
                 },
             );
+            ui.cursor_icon = packet.output.platform_output.cursor_icon;
             #[cfg(not(target_arch = "wasm32"))]
             super::viewport_commands::queue_viewport_commands(
                 &mut commands,
@@ -501,9 +502,10 @@ pub(super) fn run_ui(
 
     update_texture_snapshot(&mut states.texture_snapshot, &shared_textures);
     for (entity, mut packet, pointer) in outputs {
-        if !states.windows.contains_key(&entity) {
+        let Some(ui) = states.windows.get_mut(&entity) else {
             continue;
-        }
+        };
+        ui.cursor_icon = packet.output.platform_output.cursor_icon;
         packet.output.textures_delta = shared_textures.clone();
         finish_output(
             entity,

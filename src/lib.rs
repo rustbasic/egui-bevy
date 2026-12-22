@@ -31,6 +31,7 @@ use std::{
     sync::{Arc, Mutex, atomic::AtomicBool},
 };
 
+mod cursor;
 #[cfg(not(target_arch = "wasm32"))]
 mod gl_pbr;
 #[cfg(all(feature = "gl-pbr", not(target_arch = "wasm32")))]
@@ -297,7 +298,8 @@ impl EguiCameraUi {
 /// recovery by default; other render errors use Bevy's default handler. Each Bevy window gets an
 /// independent egui context and UI frame, composited over its Core2d or Core3d view. The callback
 /// runs on the main thread, so it may safely access game resources captured through thread-safe
-/// shared state.
+/// shared state. egui's cursor requests apply to each window and restore the application's cursor
+/// when egui returns to its default icon.
 pub struct EguiBevyPlugin {
     ui: Arc<UiCallback>,
     shared_viewports: bool,
@@ -507,6 +509,7 @@ struct UiState {
     events: Vec<egui::Event>,
     pending_clipboard_read: Option<bevy::clipboard::ClipboardRead>,
     cursor: Option<egui::Pos2>,
+    cursor_icon: egui::CursorIcon,
     last_mouse_cursor: Option<egui::Pos2>,
     image_texture_ids: ImageTextureIds,
     focused: bool,
@@ -659,6 +662,7 @@ impl Plugin for EguiBevyPlugin {
             PreUpdate,
             input::block_pre_update_input.after(bevy::input::InputSystems),
         );
+        app.add_systems(PostUpdate, cursor::apply_window_cursors);
 
         let render_app = app
             .get_sub_app_mut(RenderApp)
