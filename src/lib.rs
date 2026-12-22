@@ -37,6 +37,8 @@ mod gl_pbr;
 pub use gl_pbr::EguiBevyGlPbrPlugin;
 mod image_target;
 mod input;
+mod keyboard;
+pub use keyboard::EguiWindowKeyboardInputs;
 mod pointer;
 pub use pointer::{EguiImagePointerInput, EguiWindowPointerInput, EguiWindowPointerInputs};
 #[cfg(not(target_arch = "wasm32"))]
@@ -375,8 +377,8 @@ pub enum ViewportDisplayMode {
 ///
 /// The Context-wide embed setting is restored after registering the viewport. On WebAssembly,
 /// viewports are always embedded because separate native windows are unavailable.
-/// Native Bevy windows handle `ViewportCommand::Title`, `ViewportCommand::InnerSize`,
-/// and `ViewportCommand::Focus`.
+/// Native Bevy windows handle `ViewportCommand::Title`, `InnerSize`, `OuterPosition`,
+/// `Minimized`, `Maximized`, and `Focus`, subject to window manager support.
 pub fn show_viewport_deferred_with_mode(
     context: &egui::Context,
     viewport_id: egui::ViewportId,
@@ -471,7 +473,8 @@ fn create_context(shared_viewports: bool) -> egui::Context {
 }
 
 /// Schedule set for egui input collection and UI processing in `Update`.
-/// Systems that read [`EguiPointerState`] should run after this set.
+/// Systems that read filtered input, such as [`EguiWindowKeyboardInputs`] or
+/// [`EguiWindowPointerInputs`], should run after this set.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum EguiBevySet {
     RunUi,
@@ -497,6 +500,7 @@ struct UiState {
     last_mouse_cursor: Option<egui::Pos2>,
     image_texture_ids: ImageTextureIds,
     focused: bool,
+    keyboard_capture: keyboard::KeyboardCapture,
     active_touches: BTreeSet<u64>,
     pointer_touch_id: Option<u64>,
     size_in_pixels: [u32; 2],
@@ -605,6 +609,7 @@ impl Plugin for EguiBevyPlugin {
             .insert_resource(EguiPointerState::default())
             .insert_resource(EguiWindowPointerStates::default())
             .init_resource::<EguiWindowPointerInputs>()
+            .init_resource::<EguiWindowKeyboardInputs>()
             .insert_resource(InputBlockingSettings {
                 pointer_button: self.pointer_button_input_blocking,
                 scroll: self.scroll_input_blocking,
@@ -634,6 +639,7 @@ impl Plugin for EguiBevyPlugin {
                 ui::run_ui,
                 ui::run_camera_ui,
                 pointer::route_window_pointer_input,
+                keyboard::route_window_keyboard_input,
                 input::block_pointer_input,
             )
                 .chain()

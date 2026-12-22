@@ -53,6 +53,8 @@ By default, each Bevy window gets an independent egui context and UI frame. The 
 
 Read `EguiWindowPointerInputs::get(window_entity)` after `EguiBevySet::RunUi` to receive the mouse buttons, mouse motion, wheel events, and touch events that egui did not capture in that window. A drag or touch that starts in the scene keeps receiving movement and release when it crosses an egui panel. Use `with_pointer_button_input_blocking(false)`, `with_scroll_input_blocking(false)`, or `with_touch_input_blocking(false)` to disable the corresponding filter.
 
+Read `EguiWindowKeyboardInputs::get(window_entity)` after the same set for filtered `ButtonInput<KeyCode>`. Use it for scene controls and shortcuts that should pause while egui has keyboard focus in that window. Losing window focus or giving egui keyboard focus releases held keys in this resource. Bevy's global keyboard state and raw `KeyboardInput` messages remain available.
+
 For a single Bevy window, the plugin also filters Bevy's global `ButtonInput<MouseButton>`, `AccumulatedMouseScroll`, and `Touches`. It clears the raw wheel and touch queues after egui reads them. With multiple Bevy windows, those global inputs and raw queues remain available. Use `EguiWindowPointerInputs` for filtering by window.
 
 ### Shared egui viewports
@@ -83,7 +85,7 @@ commands.spawn((Window::default(), EguiViewport(inspector)));
 
 The primary window is the root viewport. Existing secondary Bevy windows are associated with deferred child viewports only when marked with `EguiViewport`; on native platforms, the plugin creates a Bevy window and camera for each unmapped deferred viewport.
 
-Use `show_viewport_deferred_with_mode` with `ViewportDisplayMode::Embedded` to display a viewport inside its parent. Native windows handle egui's `ViewportCommand::Title`, `InnerSize`, and `Focus`. Use `ctx.send_viewport_cmd()` for the current window or `ctx.send_viewport_cmd_to()` with a viewport ID to address another window.
+Use `show_viewport_deferred_with_mode` with `ViewportDisplayMode::Embedded` to display a viewport inside its parent. Native windows handle egui's `ViewportCommand::Title`, `InnerSize`, `OuterPosition`, `Minimized`, `Maximized`, and `Focus`, subject to window manager support. Use `ctx.send_viewport_cmd()` for the current window or `ctx.send_viewport_cmd_to()` with a viewport ID to address another window. Pass `false` to `Minimized` or `Maximized` to restore that state. `OuterPosition` uses egui points in desktop space.
 
 Call `request_image_texture` inside any viewport that displays a Bevy image. Each native viewport registers its own texture ID. The multi-viewport example displays the same camera image in an embedded Image target and in the Deferred Viewport's **Camera preview**.
 

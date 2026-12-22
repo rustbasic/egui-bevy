@@ -4,6 +4,9 @@
 
 - Add `EguiImagePointerInput` for interactive camera images in egui. It reports drag motion, wheel events, and normalized image coordinates while respecting overlay controls.
 - Use the public input API in the [multi-viewport example](examples/multi-viewport) to share scene controls between Image targets and Deferred Viewports.
+- Add `EguiWindowKeyboardInputs` for filtered physical keys per Bevy window. Release held keys when egui takes keyboard focus or the window loses focus.
+- Handle egui's `Minimized`, `Maximized`, and `OuterPosition` viewport commands for native windows.
+- Demonstrate scene shortcuts that pause while editing notes, native window controls, and restoring a minimized Deferred Viewport from the root in the [multi-viewport example](examples/multi-viewport).
 
 ## [0.5.8]
 

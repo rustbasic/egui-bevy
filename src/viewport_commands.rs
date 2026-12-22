@@ -22,6 +22,9 @@ pub(super) fn queue_viewport_commands(
                     command,
                     ViewportCommand::Title(_)
                         | ViewportCommand::InnerSize(_)
+                        | ViewportCommand::OuterPosition(_)
+                        | ViewportCommand::Minimized(_)
+                        | ViewportCommand::Maximized(_)
                         | ViewportCommand::Focus
                 )
             })
@@ -46,6 +49,18 @@ pub(super) fn queue_viewport_commands(
                             window.resolution.set(size.x.max(1.0), size.y.max(1.0));
                         }
                     }
+                    ViewportCommand::OuterPosition(position) => {
+                        // Unlike resolution, Bevy's window position uses physical pixels.
+                        let position = position.to_vec2() * (zoom_factor * window.scale_factor());
+                        if position.is_finite() {
+                            window.position.set(IVec2::new(
+                                position.x.round() as i32,
+                                position.y.round() as i32,
+                            ));
+                        }
+                    }
+                    ViewportCommand::Minimized(minimized) => window.set_minimized(minimized),
+                    ViewportCommand::Maximized(maximized) => window.set_maximized(maximized),
                     ViewportCommand::Focus if window.visible => window.focused = true,
                     _ => {}
                 }
@@ -70,6 +85,8 @@ mod tests {
         let child = world
             .spawn(Window {
                 focused: false,
+                resolution: bevy::window::WindowResolution::default()
+                    .with_scale_factor_override(1.5),
                 ..Default::default()
             })
             .id();
@@ -88,6 +105,12 @@ mod tests {
                 child_id,
                 ViewportCommand::InnerSize(egui::vec2(480.0, 320.0)),
             );
+            ui.ctx().send_viewport_cmd_to(
+                child_id,
+                ViewportCommand::OuterPosition(egui::pos2(-120.0, 81.0)),
+            );
+            ui.ctx()
+                .send_viewport_cmd_to(child_id, ViewportCommand::Maximized(true));
         });
         let mut input = egui::RawInput {
             viewport_id: child_id,
@@ -101,6 +124,7 @@ mod tests {
                 .send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
             ui.ctx()
                 .send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(f32::NAN, 200.0)));
+            ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true));
         });
 
         root_output.textures_delta.clear();
@@ -128,14 +152,50 @@ mod tests {
         );
         world.flush();
 
-        let inspector = world.get::<Window>(child).unwrap();
+        let mut inspector = world.get_mut::<Window>(child).unwrap();
         assert_eq!(inspector.title, "Inspector");
         assert_eq!(inspector.resolution.size(), Vec2::new(600.0, 400.0));
+        let position = bevy::window::WindowPosition::At(IVec2::new(-225, 152));
+        assert_eq!(inspector.position, position);
+        assert_eq!(inspector.internal.take_maximize_request(), Some(true));
+        assert_eq!(inspector.internal.take_minimize_request(), Some(true));
         assert!(!inspector.focused);
         assert!(world.get::<Window>(root).unwrap().focused);
         assert_eq!(
             world.get::<Window>(unrelated).unwrap().title,
             unrelated_title
         );
+
+        let mut restore_output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.ctx()
+                .show_viewport_deferred(child_id, egui::ViewportBuilder::default(), |_, _| {});
+            ui.ctx()
+                .send_viewport_cmd_to(child_id, ViewportCommand::Minimized(false));
+            ui.ctx()
+                .send_viewport_cmd_to(child_id, ViewportCommand::Maximized(false));
+            ui.ctx().send_viewport_cmd_to(
+                child_id,
+                ViewportCommand::OuterPosition(egui::pos2(f32::INFINITY, 81.0)),
+            );
+        });
+        restore_output.textures_delta.clear();
+        queue_viewport_commands(
+            &mut world.commands(),
+            &restore_output.viewport_output,
+            1.25,
+            target,
+        );
+        world.flush();
+
+        let mut inspector = world.get_mut::<Window>(child).unwrap();
+        assert_eq!(inspector.position, position);
+        assert_eq!(inspector.internal.take_minimize_request(), Some(false));
+        assert_eq!(inspector.internal.take_maximize_request(), Some(false));
+        for entity in [root, unrelated] {
+            let mut window = world.get_mut::<Window>(entity).unwrap();
+            assert_eq!(window.position, bevy::window::WindowPosition::Automatic);
+            assert_eq!(window.internal.take_minimize_request(), None);
+            assert_eq!(window.internal.take_maximize_request(), None);
+        }
     }
 }
