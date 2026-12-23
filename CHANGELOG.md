@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.12]
+
+- Limit Windows layered viewports to one pending GPU readback per window. Keep the last presented frame while the GPU is busy and wait for an active readback to finish before replacing the image on resize. Stop starting new readbacks when the window is minimized or closed.
+
 ## [0.5.11]
 
 - Apply egui's cursor icons to each Bevy window. Resize edges and corners show directional cursors, text fields show the text cursor, and egui's default icon restores the application's cursor.
@@ -64,6 +68,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.12]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.12
 [0.5.11]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.11
 [0.5.10]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.10
 [0.5.9]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.9
