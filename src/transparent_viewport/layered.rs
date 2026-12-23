@@ -2,9 +2,13 @@ use bevy::{
     camera::RenderTarget,
     prelude::*,
     render::{
+        Render, RenderApp, RenderSystems,
+        extract_component::{ExtractComponent, ExtractComponentPlugin},
         gpu_readback::{Readback, ReadbackComplete},
+        render_asset::RenderAssets,
         render_resource::{TextureFormat, TextureUsages},
         renderer::RenderDevice,
+        texture::GpuImage,
     },
     window::RawHandleWrapper,
 };
@@ -15,6 +19,7 @@ use std::{
     io,
     mem::size_of,
     ptr::{NonNull, null, null_mut},
+    sync::{Arc, Mutex},
 };
 use windows_sys::Win32::{
     Foundation::{GetLastError, HWND, POINT, RECT, SIZE, SetLastError},
@@ -45,7 +50,7 @@ pub(crate) struct LayeredTarget {
     visible_after_first_frame: Option<bool>,
     size: UVec2,
     was_minimized: bool,
-    readback: Option<Entity>,
+    readback: Option<ReadbackRequest>,
     pixels: Option<Vec<u8>>,
 }
 
@@ -79,14 +84,93 @@ impl LayeredTarget {
             resolution
         })
     }
+
+    fn pause_readback(&mut self) {
+        if let Some(request) = &self.readback {
+            request.state.lock().unwrap().enabled = false;
+        }
+        self.pixels = None;
+    }
+
+    fn can_replace_readback(&mut self, size: UVec2) -> bool {
+        let Some(request) = &self.readback else {
+            return true;
+        };
+        let mut state = request.state.lock().unwrap();
+        state.enabled = size == self.size;
+        if state.enabled {
+            return false;
+        }
+
+        // The old image stays alive until its GPU copy completes, even during a resize.
+        self.pixels = None;
+        !state.in_flight
+    }
 }
 
-#[derive(Component)]
-struct LayeredReadback(Entity);
+impl Drop for LayeredTarget {
+    fn drop(&mut self) {
+        self.pause_readback();
+    }
+}
+
+struct ReadbackRequest {
+    entity: Entity,
+    state: Arc<Mutex<ReadbackState>>,
+}
+
+#[derive(Default)]
+struct ReadbackState {
+    enabled: bool,
+    in_flight: bool,
+}
+
+impl ReadbackState {
+    fn begin(&mut self) -> bool {
+        if !self.enabled || self.in_flight {
+            return false;
+        }
+        self.in_flight = true;
+        true
+    }
+
+    fn complete(&mut self) -> bool {
+        std::mem::take(&mut self.in_flight) && self.enabled
+    }
+}
+
+#[derive(Clone, Component, ExtractComponent)]
+#[extract_app(RenderApp)]
+struct LayeredReadback {
+    window: Entity,
+    state: Arc<Mutex<ReadbackState>>,
+}
 
 pub(super) fn install(app: &mut App) {
     app.world_mut().insert_non_send(LayeredWindows::default());
-    app.add_systems(Last, present);
+    app.add_plugins(ExtractComponentPlugin::<LayeredReadback>::default())
+        .add_systems(Last, present);
+    app.sub_app_mut(RenderApp).add_systems(
+        Render,
+        limit_readbacks
+            .after(RenderSystems::PrepareAssets)
+            .before(RenderSystems::PrepareResources),
+    );
+}
+
+fn limit_readbacks(
+    mut commands: Commands,
+    requests: Query<(Entity, &LayeredReadback, &Readback)>,
+    images: Res<RenderAssets<GpuImage>>,
+) {
+    for (entity, request, readback) in &requests {
+        let ready = matches!(readback, Readback::Texture(image) if images.get(image).is_some());
+        if !ready || !request.state.lock().unwrap().begin() {
+            // Only skip this render frame. The main-world component still identifies
+            // the image for ReadbackComplete observers and is extracted again next frame.
+            commands.entity(entity).remove::<Readback>();
+        }
+    }
 }
 
 pub(super) fn resize_targets(
@@ -102,15 +186,27 @@ pub(super) fn resize_targets(
     };
     let max_size = device.limits().max_texture_dimension_2d;
     for (window_entity, window, mut target) in &mut windows {
+        if device.is_changed() {
+            // A readback submitted to the previous device may never complete.
+            target.pause_readback();
+            if let Some(request) = target.readback.take() {
+                commands.entity(request.entity).despawn();
+            }
+        }
         let client_size = layers
             .0
             .get(&window_entity)
             .and_then(LayeredWindow::client_size);
         let Some(size) = target.requested_size(window.resolution.physical_size(), client_size)
         else {
+            target.pause_readback();
             continue;
         };
-        if size == target.size || size.min_element() == 0 || size.max_element() > max_size {
+        if size.min_element() == 0 || size.max_element() > max_size {
+            target.pause_readback();
+            continue;
+        }
+        if !target.can_replace_readback(size) {
             continue;
         }
         let Ok(mut camera_target) = targets.get_mut(target.camera) else {
@@ -121,16 +217,26 @@ pub(super) fn resize_targets(
         image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
         let image = images.add(image);
         *camera_target = RenderTarget::Image(image.clone().into());
+        let state = Arc::new(Mutex::new(ReadbackState {
+            enabled: true,
+            ..default()
+        }));
         let readback = commands
             .spawn((
                 ChildOf(window_entity),
                 Readback::texture(image),
-                LayeredReadback(window_entity),
+                LayeredReadback {
+                    window: window_entity,
+                    state: state.clone(),
+                },
             ))
             .observe(capture)
             .id();
-        if let Some(previous) = target.readback.replace(readback) {
-            commands.entity(previous).despawn();
+        if let Some(previous) = target.readback.replace(ReadbackRequest {
+            entity: readback,
+            state,
+        }) {
+            commands.entity(previous.entity).despawn();
         }
         target.size = size;
         target.pixels = None;
@@ -143,8 +249,9 @@ fn capture(
     mut targets: Query<&mut LayeredTarget>,
 ) {
     if let Ok(request) = requests.get(event.entity)
-        && let Ok(mut target) = targets.get_mut(request.0)
-        && target.readback == Some(event.entity)
+        && request.state.lock().unwrap().complete()
+        && let Ok(mut target) = targets.get_mut(request.window)
+        && target.readback.as_ref().map(|request| request.entity) == Some(event.entity)
     {
         target.pixels = Some(std::mem::take(&mut event.event_mut().data));
     }
@@ -454,5 +561,54 @@ mod tests {
             target.requested_size(resized, Some(original)),
             Some(resized)
         );
+    }
+
+    #[test]
+    fn layered_readback_waits_for_the_gpu_before_accepting_another_frame() {
+        let mut state = ReadbackState {
+            enabled: true,
+            ..default()
+        };
+        assert!(state.begin());
+        assert!(!state.begin());
+        assert!(!state.begin());
+        assert!(state.complete());
+        assert!(state.begin());
+    }
+
+    #[test]
+    fn resize_and_minimize_pause_readback_until_the_old_copy_finishes() {
+        let mut target = LayeredTarget::new(Entity::PLACEHOLDER, true);
+        let original = UVec2::new(420, 340);
+        let resized = UVec2::new(640, 480);
+        let state = Arc::new(Mutex::new(ReadbackState {
+            enabled: true,
+            ..default()
+        }));
+        target.size = original;
+        target.readback = Some(ReadbackRequest {
+            entity: Entity::PLACEHOLDER,
+            state: state.clone(),
+        });
+        assert!(state.lock().unwrap().begin());
+
+        target.pixels = Some(vec![255]);
+        assert!(!target.can_replace_readback(resized));
+        assert!(target.pixels.is_none());
+        assert_eq!(target.physical_size(), Some(original.to_array()));
+        assert!(!state.lock().unwrap().complete());
+        assert!(target.can_replace_readback(resized));
+
+        assert!(!target.can_replace_readback(original));
+        assert!(state.lock().unwrap().begin());
+        target.pause_readback();
+        assert!(!state.lock().unwrap().complete());
+        assert!(!state.lock().unwrap().begin());
+        assert!(!target.can_replace_readback(original));
+        assert!(state.lock().unwrap().begin());
+
+        drop(target);
+        assert!(!state.lock().unwrap().complete());
+        assert!(!state.lock().unwrap().begin());
     }
 }
