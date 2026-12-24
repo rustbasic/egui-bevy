@@ -55,6 +55,8 @@ mod viewport_commands;
 mod web_canvas_glyphs;
 #[cfg(target_arch = "wasm32")]
 mod web_input;
+#[cfg(target_os = "windows")]
+mod windows_gl;
 
 /// Builds Bevy's [`DefaultPlugins`] with egui-bevy's console log filter on native platforms.
 ///
@@ -300,6 +302,8 @@ impl EguiCameraUi {
 /// runs on the main thread, so it may safely access game resources captured through thread-safe
 /// shared state. egui's cursor requests apply to each window and restore the application's cursor
 /// when egui returns to its default icon.
+/// On Windows, the GL backend runs Bevy's `Render` schedule on one thread to limit context
+/// lock contention.
 pub struct EguiBevyPlugin {
     ui: Arc<UiCallback>,
     shared_viewports: bool,
@@ -680,6 +684,8 @@ impl Plugin for EguiBevyPlugin {
                     .before(create_surfaces),
             );
 
+        #[cfg(target_os = "windows")]
+        render_app.add_systems(RenderStartup, windows_gl::configure_render_executor);
         #[cfg(target_arch = "wasm32")]
         web_input::install();
         render_app.add_systems(Core2d, render_egui.after(Core2dSystems::PostProcess));
