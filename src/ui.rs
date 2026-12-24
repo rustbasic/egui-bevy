@@ -600,6 +600,88 @@ mod tests {
     use super::screen_rect;
 
     #[test]
+    fn pressing_an_embedded_menu_raises_its_parent_window() {
+        use egui::{Event, Id, LayerId, Modifiers, Order, PointerButton, Pos2, pos2, vec2};
+
+        let context = egui::Context::default();
+        let embedded = LayerId::new(Order::Middle, Id::unique("embedded viewport"));
+        let front = LayerId::new(Order::Middle, Id::unique("root window"));
+        let frame = |events| {
+            let mut menu_button = Pos2::ZERO;
+            let mut button_clicked = false;
+            let output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: screen_rect([600, 500], 1.0),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::Window::new("Embedded viewport")
+                        .id(embedded.id)
+                        .fixed_pos(pos2(20.0, 20.0))
+                        .show(ui.ctx(), |ui| {
+                            let (bounds, _) =
+                                ui.allocate_exact_size(vec2(320.0, 240.0), egui::Sense::hover());
+                            crate::show_window_in_ui(
+                                ui,
+                                bounds,
+                                "embedded menu",
+                                egui::Window::new("Menu")
+                                    .fixed_pos(Pos2::ZERO)
+                                    .fixed_size(vec2(160.0, 120.0)),
+                                |ui| {
+                                    let button = ui.button("Select");
+                                    let transform =
+                                        ui.ctx().layer_transform_to_global(ui.layer_id()).unwrap();
+                                    menu_button = transform * button.rect.center();
+                                    button_clicked = button.clicked();
+                                },
+                            );
+                        });
+                    egui::Window::new("Root window")
+                        .id(front.id)
+                        .fixed_pos(pos2(110.0, 80.0))
+                        .show(ui.ctx(), |ui| {
+                            ui.allocate_exact_size(vec2(190.0, 140.0), egui::Sense::hover());
+                        });
+                },
+            );
+            output.drop_without_applying_deltas();
+            (menu_button, button_clicked)
+        };
+
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        context.move_to_top(front);
+        let (menu_button, _) = frame(vec![]);
+        let overlap_outside_menu = pos2(250.0, 170.0);
+        assert_eq!(context.layer_id_at(overlap_outside_menu), Some(front));
+
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let covered_menu_pos = pos2(150.0, 125.0);
+        assert_eq!(context.layer_id_at(covered_menu_pos), Some(front));
+        frame(vec![
+            Event::PointerMoved(covered_menu_pos),
+            button(covered_menu_pos, true),
+        ]);
+        assert_eq!(context.layer_id_at(overlap_outside_menu), Some(front));
+        frame(vec![button(covered_menu_pos, false)]);
+
+        frame(vec![
+            Event::PointerMoved(menu_button),
+            button(menu_button, true),
+        ]);
+        assert_eq!(context.layer_id_at(overlap_outside_menu), Some(embedded));
+        assert!(frame(vec![button(menu_button, false)]).1);
+    }
+
+    #[test]
     fn minimized_viewports_keep_egui_window_sizes() {
         let context = egui::Context::default();
         context.set_embed_viewports(false);

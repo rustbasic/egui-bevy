@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.14]
+
+- Bring an Embedded Viewport to the front of the root window stack when the user presses a visible child window created with `show_window_in_ui()`. The parent viewport and its child windows move forward together.
+
 ## [0.5.13]
 
 - Run Bevy's `Render` schedule on a single thread when Windows uses the GL backend. This reduces contention on the shared GL context while preparing GPU resources. Use Bevy's default executor if device recovery selects a different backend.
@@ -72,6 +76,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.14]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.14
 [0.5.13]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.13
 [0.5.12]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.12
 [0.5.11]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.11

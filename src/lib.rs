@@ -423,6 +423,7 @@ pub fn show_viewport_deferred_with_mode(
 /// `bounds` uses the parent UI's coordinates and is clipped by the parent UI.
 /// Window positions use coordinates relative to `bounds.min`.
 /// `id_salt` identifies the child within its parent UI. This function sets the window ID and layer order.
+/// Pressing the child window also raises its parent layer within the same egui order.
 ///
 /// egui supports one level of sublayers. The parent must not itself be a sublayer.
 pub fn show_window_in_ui<R>(
@@ -451,11 +452,20 @@ pub fn show_window_in_ui<R>(
         child_layer,
         parent_transform * egui::emath::TSTransform::from_translation(offset),
     );
-    window
+    let child_bounds = visible_bounds.translate(-offset);
+    let pressed_child = ctx.input(|input| input.pointer.any_pressed())
+        && ctx.rect_contains_pointer(child_layer, child_bounds);
+    let response = window
         .id(id)
         .order(parent_layer.order)
-        .constrain_to(visible_bounds.translate(-offset))
-        .show(ctx, add_contents)
+        .constrain_to(child_bounds)
+        .show(ctx, add_contents);
+    if response.is_some() && pressed_child {
+        // Raise the parent so egui moves the whole group above other windows.
+        ctx.move_to_top(parent_layer);
+        ctx.request_repaint();
+    }
+    response
 }
 
 #[derive(Component, Clone)]
