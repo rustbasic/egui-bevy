@@ -1,16 +1,20 @@
 use bevy::{
+    core_pipeline::{Core2d, Core3d},
     ecs::{
         error::{BevyError, ErrorContext},
         schedule::{
-            FixedBitSet, Schedules, SingleThreadedExecutor, SystemExecutor, SystemSchedule,
-            default_executor,
+            FixedBitSet, ScheduleLabel, Schedules, SingleThreadedExecutor, SystemExecutor,
+            SystemSchedule, default_executor,
         },
     },
     prelude::*,
-    render::{Render, renderer::RenderAdapterInfo},
+    render::{
+        Render,
+        renderer::{RenderAdapterInfo, RenderGraph},
+    },
 };
 
-pub(super) fn configure_render_executor(
+pub(super) fn configure_render_executors(
     adapter: Res<RenderAdapterInfo>,
     mut schedules: ResMut<Schedules>,
     mut installed: Local<bool>,
@@ -18,17 +22,26 @@ pub(super) fn configure_render_executor(
     if *installed || adapter.backend != wgpu::Backend::Gl {
         return;
     }
-    let Some(render) = schedules.get_mut(Render) else {
+    if schedules.get(Render).is_none() {
         return;
-    };
+    }
 
-    // Parallel GPU resource preparation competes for wgpu's single GL context lock.
-    render.set_executor(GlRenderExecutor {
-        gl: SingleThreadedExecutor::new(),
-        default: default_executor(),
-    });
+    // The render graph and camera schedules each run with their own executor.
+    for label in [
+        Render.intern(),
+        RenderGraph.intern(),
+        Core2d.intern(),
+        Core3d.intern(),
+    ] {
+        if let Some(schedule) = schedules.get_mut(label) {
+            schedule.set_executor(GlRenderExecutor {
+                gl: SingleThreadedExecutor::new(),
+                default: default_executor(),
+            });
+        }
+    }
     *installed = true;
-    bevy::log::info!("egui-bevy: running the Windows GL Render schedule on one thread");
+    bevy::log::info!("egui-bevy: running Windows GL render and camera schedules on one thread");
 }
 
 struct GlRenderExecutor {
@@ -104,26 +117,38 @@ mod tests {
     }
 
     #[test]
-    fn only_gl_startup_installs_the_serial_render_executor() {
+    fn only_gl_startup_installs_serial_render_and_camera_executors() {
         let mut app = App::new();
+        let labels = [
+            Render.intern(),
+            RenderGraph.intern(),
+            Core2d.intern(),
+            Core3d.intern(),
+        ];
         app.init_resource::<RenderRuns>()
-            .add_systems(RenderStartup, configure_render_executor)
-            .add_systems(Render, |mut runs: ResMut<RenderRuns>| runs.systems += 1);
-        app.get_schedule_mut(Render)
-            .unwrap()
-            .set_executor(RecordingExecutor);
+            .add_systems(RenderStartup, configure_render_executors);
+        for label in labels {
+            app.add_systems(label, |mut runs: ResMut<RenderRuns>| runs.systems += 1);
+            app.get_schedule_mut(label)
+                .unwrap()
+                .set_executor(RecordingExecutor);
+        }
 
         set_backend(&mut app, wgpu::Backend::Dx12);
         app.world_mut().run_schedule(RenderStartup);
-        app.world_mut().run_schedule(Render);
-        assert_eq!(app.world().resource::<RenderRuns>().fallback, 1);
+        for label in labels {
+            app.world_mut().run_schedule(label);
+        }
+        assert_eq!(app.world().resource::<RenderRuns>().fallback, labels.len());
         assert_eq!(app.world().resource::<RenderRuns>().systems, 0);
 
         set_backend(&mut app, wgpu::Backend::Gl);
         app.world_mut().run_schedule(RenderStartup);
-        app.world_mut().run_schedule(Render);
-        assert_eq!(app.world().resource::<RenderRuns>().fallback, 1);
-        assert_eq!(app.world().resource::<RenderRuns>().systems, 1);
+        for label in labels {
+            app.world_mut().run_schedule(label);
+        }
+        assert_eq!(app.world().resource::<RenderRuns>().fallback, labels.len());
+        assert_eq!(app.world().resource::<RenderRuns>().systems, labels.len());
     }
 
     #[test]
