@@ -10,5 +10,8 @@ bevy = { version = "=0.20.1", default-features = false, features = ["2d", "3d"] 
 egui = { version = "0.38.1", features = ["default_fonts"] }
 egui-bevy = { path = "../.." }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+egui-bevy = { path = "../..", features = ["winit"] }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"

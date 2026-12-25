@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.5.15]
+
+- Add four native app update presets through the optional `winit` feature and `EguiBevyPlugin::with_update_mode()`. `Inherit` uses the app's Bevy settings, and `Continuous` keeps updating while a window is visible. `Reactive` and `LowPower` wake on window input and egui repaint requests, with idle timeouts of 100 ms and 500 ms respectively.
+- Use a 500 ms low-power wait for `Continuous`, `Reactive`, and `LowPower` when all displayed native windows are minimized. Restoring any window resumes the selected preset.
+- Add `--update-mode` to the [multi-viewport example](examples/multi-viewport) to try each preset.
+
 ## [0.5.14]
 
 - Bring an Embedded Viewport to the front of the root window stack when the user presses a visible child window created with `show_window_in_ui()`. The parent viewport and its child windows move forward together.
@@ -76,6 +82,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.15]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.15
 [0.5.14]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.14
 [0.5.13]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.13
 [0.5.12]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.12

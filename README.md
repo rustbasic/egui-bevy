@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.5.0–0.5.14 | 0.38.1 | ^0.20.0 |
+| 0.5.0–0.5.15 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
@@ -60,6 +60,30 @@ Read `EguiWindowPointerInputs::get(window_entity)` after `EguiBevySet::RunUi` to
 Read `EguiWindowKeyboardInputs::get(window_entity)` after the same set for filtered `ButtonInput<KeyCode>`. Use it for scene controls and shortcuts that should pause while egui has keyboard focus in that window. Losing window focus or giving egui keyboard focus releases held keys in this resource. Bevy's global keyboard state and raw `KeyboardInput` messages remain available.
 
 For a single Bevy window, the plugin also filters Bevy's global `ButtonInput<MouseButton>`, `AccumulatedMouseScroll`, and `Touches`. It clears the raw wheel and touch queues after egui reads them. With multiple Bevy windows, those global inputs and raw queues remain available. Use `EguiWindowPointerInputs` for filtering by window.
+
+### Native app update modes
+
+Enable the `winit` feature to select a preset for the whole app. Add `EguiBevyPlugin` after Bevy's `WinitPlugin`, as provided by `egui_bevy::default_plugins()`. On Linux, enable the appropriate Bevy window backend (`x11` or `wayland`) in the app.
+
+```toml
+egui-bevy = { version = "0.5.15", features = ["winit"] }
+```
+
+```rust,ignore
+app.add_plugins(egui_bevy::default_plugins());
+app.add_plugins(
+    EguiBevyPlugin::new(draw_ui).with_update_mode(egui_bevy::UpdateMode::Reactive),
+);
+```
+
+| Mode | App updates while a window is visible |
+| --- | --- |
+| `Inherit` (default) | Use the app's existing Bevy `WinitSettings`. |
+| `Continuous` | Run continuously, including when the visible windows are unfocused. |
+| `Reactive` | Wake immediately for window input and when an egui repaint is due. Update about every 100 ms when idle. While unfocused, ignore raw device events. |
+| `LowPower` | Wake for window events or egui repaints, with a 500 ms idle timeout. Ignore raw device events. |
+
+`Continuous`, `Reactive`, and `LowPower` use a 500 ms low-power wait when all displayed native windows are minimized. This includes the root, regular secondary windows, and Deferred Viewports. Restoring any window resumes the selected preset. Intentionally hidden windows are excluded. When the window manager cannot confirm the minimized state, the visible-window preset stays in effect.
 
 ### Shared egui viewports
 
