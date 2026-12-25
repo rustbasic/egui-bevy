@@ -23,6 +23,8 @@ From this directory, run:
 cargo run
 ```
 
+Run `cargo run -- --update-mode=reactive` to wake immediately for window input and update about every 100 ms when idle. The other choices are `inherit` (the default), `continuous`, and `low-power`. With an explicit preset, minimize the root and all open Deferred Viewports to try the all-minimized low-power behavior. Restore any window to resume the chosen cadence.
+
 ## Run in a browser with Trunk
 
 Install the `wasm32-unknown-unknown` target and Trunk if needed. From this directory, run:

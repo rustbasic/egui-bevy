@@ -49,6 +49,10 @@ pub use render_log::{gl_shadow_view_log_layer, render_log_layer};
 #[cfg(not(target_arch = "wasm32"))]
 mod transparent_viewport;
 mod ui;
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+mod update_mode;
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+pub use update_mode::UpdateMode;
 #[cfg(not(target_arch = "wasm32"))]
 mod viewport_commands;
 #[cfg(target_arch = "wasm32")]
@@ -310,6 +314,8 @@ pub struct EguiBevyPlugin {
     pointer_button_input_blocking: bool,
     scroll_input_blocking: bool,
     touch_input_blocking: bool,
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    update_mode: UpdateMode,
 }
 
 impl EguiBevyPlugin {
@@ -321,6 +327,8 @@ impl EguiBevyPlugin {
             pointer_button_input_blocking: true,
             scroll_input_blocking: true,
             touch_input_blocking: true,
+            #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+            update_mode: UpdateMode::Inherit,
         }
     }
 
@@ -330,6 +338,16 @@ impl EguiBevyPlugin {
     /// unmapped deferred viewports get their own Bevy window and camera. WASM viewports remain embedded.
     pub fn with_shared_viewports(mut self) -> Self {
         self.shared_viewports = true;
+        self
+    }
+
+    /// Sets the native Bevy app's update cadence. Requires the `winit` feature and `WinitPlugin`.
+    ///
+    /// Every preset except [`UpdateMode::Inherit`] uses a low-power wait while all displayed
+    /// native windows are minimized, and resumes the chosen cadence when any window is restored.
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    pub fn with_update_mode(mut self, mode: UpdateMode) -> Self {
+        self.update_mode = mode;
         self
     }
 
@@ -566,6 +584,8 @@ struct UiStates {
     // Distinguish startup before the primary window exists from the root being closed.
     root_window_seen: bool,
     shared_context: Option<egui::Context>,
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    repaint: Option<update_mode::RepaintSignal>,
     windows: BTreeMap<Entity, UiState>,
     texture_snapshot: HashMap<egui::TextureId, Vec<egui::epaint::ImageDelta>>,
     window_texture_snapshots:
@@ -647,6 +667,8 @@ impl Plugin for EguiBevyPlugin {
                 shared_viewports: self.shared_viewports,
                 root_window_seen: false,
                 shared_context: self.shared_viewports.then(|| create_context(true)),
+                #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+                repaint: None,
                 windows: BTreeMap::new(),
                 texture_snapshot: HashMap::new(),
                 window_texture_snapshots: BTreeMap::new(),
@@ -658,6 +680,9 @@ impl Plugin for EguiBevyPlugin {
             .add_plugins(ExtractResourcePlugin::<RenderStates>::default())
             .add_plugins(ExtractResourcePlugin::<CameraRenderStates>::default())
             .add_systems(Update, ui::cleanup_auto_viewport_cameras);
+
+        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        update_mode::install(app, self.update_mode);
 
         app.add_systems(
             Update,

@@ -20,11 +20,23 @@ fn wasm_start() {
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-fn main() {
-    run_app();
+fn main() -> Result<(), &'static str> {
+    use egui_bevy::UpdateMode;
+
+    let mode = match std::env::args().nth(1).as_deref() {
+        None | Some("--update-mode=inherit") => UpdateMode::Inherit,
+        Some("--update-mode=continuous") => UpdateMode::Continuous,
+        Some("--update-mode=reactive") => UpdateMode::Reactive,
+        Some("--update-mode=low-power") => UpdateMode::LowPower,
+        Some(_) => {
+            return Err("Use --update-mode=inherit|continuous|reactive|low-power");
+        }
+    };
+    run_app(mode);
+    Ok(())
 }
 
-fn run_app() {
+fn run_app(#[cfg(not(target_arch = "wasm32"))] mode: egui_bevy::UpdateMode) {
     let viewport_ids = [
         mapped_viewport(),
         automatic_viewport(),
@@ -50,6 +62,8 @@ fn run_app() {
         )
     })
     .with_shared_viewports();
+    #[cfg(not(target_arch = "wasm32"))]
+    let plugin = plugin.with_update_mode(mode);
 
     App::new()
         .add_plugins(
