@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 #[path = "../../common/scene_material.rs"]
 mod scene_material;
 use scene_material::SceneMaterial;
+#[cfg(not(target_arch = "wasm32"))]
+mod update_controls;
 
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
@@ -51,6 +53,10 @@ fn run_app(#[cfg(not(target_arch = "wasm32"))] mode: egui_bevy::UpdateMode) {
 
     let viewport_texts = ViewportTexts::default();
     let ui_viewport_texts = viewport_texts.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    let update_controls = update_controls::UpdateControls::new(mode);
+    #[cfg(not(target_arch = "wasm32"))]
+    let ui_update_controls = update_controls.clone();
     let plugin = EguiBevyPlugin::new(move |ctx| {
         show_ui(
             ctx,
@@ -59,50 +65,55 @@ fn run_app(#[cfg(not(target_arch = "wasm32"))] mode: egui_bevy::UpdateMode) {
             ui_image_targets.clone(),
             ui_viewport_texts.clone(),
             ui_mapped_visibility.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            &ui_update_controls,
         )
     })
     .with_shared_viewports();
     #[cfg(not(target_arch = "wasm32"))]
     let plugin = plugin.with_update_mode(mode);
 
-    App::new()
-        .add_plugins(
-            DefaultPlugins
-                .set(render_plugin_with_backend(RenderBackend::Default))
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "egui-bevy multi-viewport root".into(),
-                        #[cfg(target_arch = "wasm32")]
-                        canvas: Some("#bevy-canvas".into()),
-                        #[cfg(target_arch = "wasm32")]
-                        fit_canvas_to_parent: true,
-                        #[cfg(target_arch = "wasm32")]
-                        prevent_default_event_handling: false,
-                        ..default()
-                    }),
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(render_plugin_with_backend(RenderBackend::Default))
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: "egui-bevy multi-viewport root".into(),
+                    #[cfg(target_arch = "wasm32")]
+                    canvas: Some("#bevy-canvas".into()),
+                    #[cfg(target_arch = "wasm32")]
+                    fit_canvas_to_parent: true,
+                    #[cfg(target_arch = "wasm32")]
+                    prevent_default_event_handling: false,
                     ..default()
                 }),
+                ..default()
+            }),
+    )
+    .add_plugins((scene_material::plugin, plugin))
+    .insert_resource(ImageTargetHandle(image_targets))
+    .insert_resource(image_input)
+    .insert_resource(MappedViewportVisibility(mapped_visibility))
+    .add_systems(Startup, setup)
+    .add_systems(
+        Update,
+        (
+            ensure_native_viewport_scenes,
+            control_scenes,
+            rotate_demo_boxes,
+            sync_deferred_cameras,
         )
-        .add_plugins((scene_material::plugin, plugin))
-        .insert_resource(ImageTargetHandle(image_targets))
-        .insert_resource(image_input)
-        .insert_resource(MappedViewportVisibility(mapped_visibility))
-        .add_systems(Startup, setup)
-        .add_systems(
-            Update,
-            (
-                ensure_native_viewport_scenes,
-                control_scenes,
-                sync_deferred_cameras,
-            )
-                .chain()
-                .after(EguiBevySet::RunUi),
-        )
-        .add_systems(
-            Update,
-            sync_mapped_viewport_visibility.after(EguiBevySet::RunUi),
-        )
-        .run();
+            .chain()
+            .after(EguiBevySet::RunUi),
+    )
+    .add_systems(
+        Update,
+        sync_mapped_viewport_visibility.after(EguiBevySet::RunUi),
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    update_controls.install(&mut app);
+    app.run();
 }
 
 fn show_root_viewport(
@@ -110,8 +121,14 @@ fn show_root_viewport(
     #[cfg(not(target_arch = "wasm32"))] viewport_ids: [egui::ViewportId; 3],
     deferred_viewport_open: &mut [bool; 3],
     image_target_open: &mut [bool; 3],
+    #[cfg(not(target_arch = "wasm32"))] update_controls: &update_controls::UpdateControls,
 ) {
     egui::Window::new("Root Viewport").show(ctx, |ui| {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            update_controls.show(ui);
+            ui.separator();
+        }
         show_viewport_contents(
             ui,
             egui::Id::unique("primary_text_edit"),
@@ -278,6 +295,7 @@ fn show_ui(
     image_targets: Arc<Mutex<Option<Vec<Handle<Image>>>>>,
     viewport_texts: ViewportTexts,
     mapped_visibility: Arc<Mutex<SharedViewportVisibility>>,
+    #[cfg(not(target_arch = "wasm32"))] update_controls: &update_controls::UpdateControls,
 ) {
     let mut deferred_viewport_open = viewport_ids.map(|viewport_id| {
         let open_id = egui::Id::from(viewport_id).with("deferred_viewport_open");
@@ -315,6 +333,8 @@ fn show_ui(
         viewport_ids,
         &mut deferred_viewport_open,
         &mut image_target_open,
+        #[cfg(not(target_arch = "wasm32"))]
+        update_controls,
     );
     #[cfg(not(target_arch = "wasm32"))]
     show_transparent_preview(ctx);
@@ -933,6 +953,15 @@ fn control_scenes(
                 }
             }
         }
+    }
+}
+
+fn rotate_demo_boxes(time: Res<Time<Real>>, mut boxes: Query<&mut Transform, With<DemoBox>>) {
+    let turns = (time.elapsed_secs_f64() % 6.0 / 6.0) as f32;
+    let rotation =
+        Quat::from_rotation_y(turns * std::f32::consts::TAU) * Quat::from_rotation_x(0.25);
+    for mut transform in &mut boxes {
+        transform.rotation = rotation;
     }
 }
 

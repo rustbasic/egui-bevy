@@ -4,7 +4,7 @@
 
 - Add four native app update presets through the optional `winit` feature and `EguiBevyPlugin::with_update_mode()`. `Inherit` uses the app's Bevy settings, and `Continuous` keeps updating while a window is visible. `Reactive` and `LowPower` wake on window input and egui repaint requests, with idle timeouts of 100 ms and 500 ms respectively.
 - Use a 500 ms low-power wait for `Continuous`, `Reactive`, and `LowPower` when all displayed native windows are minimized. Restoring any window resumes the selected preset.
-- Add `--update-mode` to the [multi-viewport example](examples/multi-viewport) to try each preset.
+- Switch presets at runtime through the `UpdateMode` resource. The Root Viewport displays the update rate next to its mode selector, and the rotating cubes show how each preset looks in the [multi-viewport example](examples/multi-viewport).
 
 ## [0.5.14]
 

@@ -85,6 +85,8 @@ app.add_plugins(
 
 `Continuous`, `Reactive`, and `LowPower` use a 500 ms low-power wait when all displayed native windows are minimized. This includes the root, regular secondary windows, and Deferred Viewports. Restoring any window resumes the selected preset. Intentionally hidden windows are excluded. When the window manager cannot confirm the minimized state, the visible-window preset stays in effect.
 
+Change `ResMut<egui_bevy::UpdateMode>` in a Bevy system to switch presets while the app is running. Selecting `Inherit` restores the app's Bevy settings from before the override. The Root Viewport demonstrates the runtime selector in the [multi-viewport example](examples/multi-viewport).
+
 ### Shared egui viewports
 
 Enable `with_shared_viewports()` to use one egui context for the root window and its deferred child viewports. To render a child viewport in an existing secondary Bevy window, add `EguiViewport` with the same unique `ViewportId` used by `show_viewport_deferred`, as shown below. On native platforms, an unmapped deferred viewport gets a Bevy window and camera created by the plugin; on WebAssembly, deferred viewports remain embedded in the root viewport:

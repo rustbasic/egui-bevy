@@ -341,7 +341,8 @@ impl EguiBevyPlugin {
         self
     }
 
-    /// Sets the native Bevy app's update cadence. Requires the `winit` feature and `WinitPlugin`.
+    /// Sets the initial native update cadence. Requires the `winit` feature and `WinitPlugin`.
+    /// Change the [`UpdateMode`] resource to select a different preset at runtime.
     ///
     /// Every preset except [`UpdateMode::Inherit`] uses a low-power wait while all displayed
     /// native windows are minimized, and resumes the chosen cadence when any window is restored.
