@@ -1,4 +1,10 @@
-use bevy::{ecs::system::NonSendMarker, prelude::*};
+use bevy::{
+    ecs::{
+        schedule::common_conditions::{resource_changed, resource_exists},
+        system::NonSendMarker,
+    },
+    prelude::*,
+};
 use bevy_winit::{
     EventLoopProxyWrapper, UpdateMode as WinitUpdateMode, WINIT_WINDOWS, WinitSettings,
     WinitUserEvent,
@@ -15,7 +21,10 @@ const SHORT_WAIT: Duration = Duration::from_millis(100);
 const LOW_POWER_WAIT: Duration = Duration::from_millis(500);
 
 /// Native app update presets for [`crate::EguiBevyPlugin::with_update_mode`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+///
+/// Change this resource at runtime to select a preset for the next app update.
+/// Switching to [`Self::Inherit`] restores the app's Bevy settings from before the override.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UpdateMode {
     /// Use the app's existing Bevy `WinitSettings`.
     #[default]
@@ -29,6 +38,10 @@ pub enum UpdateMode {
 }
 
 impl UpdateMode {
+    fn wakes_for_repaint(self) -> bool {
+        matches!(self, Self::Reactive | Self::LowPower)
+    }
+
     fn settings(self, all_minimized: bool) -> Option<WinitSettings> {
         let low_power = WinitUpdateMode::reactive_low_power(LOW_POWER_WAIT);
         let visible_mode = match self {
@@ -57,75 +70,114 @@ impl UpdateMode {
 }
 
 pub(super) fn install(app: &mut App, mode: UpdateMode) {
-    if mode == UpdateMode::Inherit {
+    app.world_mut().get_resource_or_insert_with(|| mode);
+    app.add_systems(
+        PreUpdate,
+        (
+            start_repaint_timer.run_if(resource_changed::<UpdateMode>),
+            apply_update_mode,
+        )
+            .chain(),
+    )
+    .add_systems(
+        Update,
+        attach_camera_repaints
+            .run_if(resource_exists::<RepaintTimer>)
+            .before(EguiBevySet::RunUi),
+    );
+}
+
+fn start_repaint_timer(world: &mut World) {
+    if !world.resource::<UpdateMode>().wakes_for_repaint()
+        || world.contains_resource::<RepaintTimer>()
+    {
         return;
     }
 
-    if matches!(mode, UpdateMode::Reactive | UpdateMode::LowPower)
-        && let Some(proxy) = app.world().get_resource::<EventLoopProxyWrapper>()
-    {
-        let proxy = (**proxy).clone();
-        match RepaintTimer::new(move || proxy.send_event(WinitUserEvent::WakeUp).is_ok()) {
-            Ok(timer) => {
-                let mut states = app.world_mut().resource_mut::<UiStates>();
-                if let Some(context) = &states.shared_context {
-                    timer.signal.attach(context);
+    let Some(proxy) = world.get_resource::<EventLoopProxyWrapper>() else {
+        return;
+    };
+    let proxy = (**proxy).clone();
+    match RepaintTimer::new(move || proxy.send_event(WinitUserEvent::WakeUp).is_ok()) {
+        Ok(timer) => {
+            let mut states = world.resource_mut::<UiStates>();
+            if let Some(context) = &states.shared_context {
+                timer.signal.attach(context);
+            } else {
+                for window in states.windows.values() {
+                    timer.signal.attach(&window.context);
                 }
-                states.repaint = Some(timer.signal.clone());
-                app.insert_resource(timer)
-                    .add_systems(Update, attach_camera_repaints.before(EguiBevySet::RunUi));
             }
-            Err(error) => bevy::log::warn!("egui-bevy could not start the repaint timer: {error}"),
+            states.repaint = Some(timer.signal.clone());
+            world.insert_resource(timer);
         }
+        Err(error) => bevy::log::warn!("egui-bevy could not start the repaint timer: {error}"),
+    }
+}
+
+fn apply_update_mode(
+    _main_thread: NonSendMarker,
+    mode: Res<UpdateMode>,
+    windows: Query<(Entity, &Window)>,
+    settings: Option<ResMut<WinitSettings>>,
+    repaint: Option<Res<RepaintTimer>>,
+    mut inherited: Local<Option<WinitSettings>>,
+) {
+    let Some(mut settings) = settings else {
+        return;
+    };
+    if *mode == UpdateMode::Inherit {
+        if let Some(repaint) = repaint {
+            repaint.signal.begin_update(false);
+        }
+        if let Some(previous) = inherited.take() {
+            *settings = previous;
+            bevy::log::debug!("Restored inherited native update settings");
+        }
+        return;
     }
 
-    app.add_systems(
-        PreUpdate,
-        move |_main_thread: NonSendMarker,
-              windows: Query<(Entity, &Window)>,
-              settings: Option<ResMut<WinitSettings>>,
-              repaint: Option<Res<RepaintTimer>>| {
-            let Some(mut settings) = settings else {
-                return;
-            };
-            // Minimize is an OS state, independent of Bevy window focus and surface availability.
-            let minimized = WINIT_WINDOWS.with_borrow(|native_windows| {
-                all_minimized(windows.iter().filter(|(_, window)| window.visible).map(
-                    |(entity, _)| {
-                        native_windows
-                            .get_window(entity)
-                            .and_then(|window| window.is_minimized())
-                    },
-                ))
-            });
-            if let Some(repaint) = repaint {
-                repaint.signal.begin_update(!minimized);
-            }
-            if let Some(next) = mode.settings(minimized)
-                && (settings.focused_mode != next.focused_mode
-                    || settings.unfocused_mode != next.unfocused_mode)
-            {
-                *settings = next;
-                bevy::log::debug!(
-                    ?mode,
-                    all_minimized = minimized,
-                    "Applied native update mode"
-                );
-            }
-        },
-    );
+    // Minimize is an OS state, independent of Bevy window focus and surface availability.
+    let minimized = WINIT_WINDOWS.with_borrow(|native_windows| {
+        all_minimized(
+            windows
+                .iter()
+                .filter(|(_, window)| window.visible)
+                .map(|(entity, _)| {
+                    native_windows
+                        .get_window(entity)
+                        .and_then(|window| window.is_minimized())
+                }),
+        )
+    });
+    if let Some(repaint) = repaint {
+        repaint
+            .signal
+            .begin_update(mode.wakes_for_repaint() && !minimized);
+    }
+    inherited.get_or_insert_with(|| (*settings).clone());
+    if let Some(next) = mode.settings(minimized)
+        && (settings.focused_mode != next.focused_mode
+            || settings.unfocused_mode != next.unfocused_mode)
+    {
+        *settings = next;
+        bevy::log::debug!(
+            ?mode,
+            all_minimized = minimized,
+            "Applied native update mode"
+        );
+    }
 }
 
 fn all_minimized(mut states: impl Iterator<Item = Option<bool>>) -> bool {
     states.next() == Some(Some(true)) && states.all(|state| state == Some(true))
 }
 
-fn attach_camera_repaints(
-    camera_uis: Query<&EguiCameraUi, Added<EguiCameraUi>>,
-    repaint: Res<RepaintTimer>,
-) {
+fn attach_camera_repaints(camera_uis: Query<Ref<EguiCameraUi>>, repaint: Res<RepaintTimer>) {
     for camera_ui in &camera_uis {
-        repaint.signal.attach(&camera_ui.context);
+        if repaint.is_added() || camera_ui.is_added() {
+            repaint.signal.attach(&camera_ui.context);
+        }
     }
 }
 
@@ -234,6 +286,37 @@ impl Drop for RepaintTimer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_update_modes_restores_the_inherited_winit_settings() {
+        let original = WinitSettings {
+            focused_mode: WinitUpdateMode::reactive(Duration::from_millis(137)),
+            unfocused_mode: WinitUpdateMode::reactive_low_power(Duration::from_millis(823)),
+        };
+        let mut app = App::new();
+        app.insert_resource(original.clone())
+            .init_resource::<UpdateMode>()
+            .add_systems(PreUpdate, apply_update_mode);
+
+        for mode in [
+            UpdateMode::Continuous,
+            UpdateMode::Reactive,
+            UpdateMode::LowPower,
+        ] {
+            app.insert_resource(mode);
+            app.update();
+            let actual = app.world().resource::<WinitSettings>();
+            let expected = mode.settings(false).unwrap();
+            assert_eq!(actual.focused_mode, expected.focused_mode);
+            assert_eq!(actual.unfocused_mode, expected.unfocused_mode);
+        }
+
+        app.insert_resource(UpdateMode::Inherit);
+        app.update();
+        let restored = app.world().resource::<WinitSettings>();
+        assert_eq!(restored.focused_mode, original.focused_mode);
+        assert_eq!(restored.unfocused_mode, original.unfocused_mode);
+    }
 
     #[test]
     fn every_displayed_window_must_be_minimized() {

@@ -306,8 +306,8 @@ impl EguiCameraUi {
 /// runs on the main thread, so it may safely access game resources captured through thread-safe
 /// shared state. egui's cursor requests apply to each window and restore the application's cursor
 /// when egui returns to its default icon.
-/// On Windows, the GL backend runs Bevy's `Render` schedule on one thread to limit context
-/// lock contention.
+/// On Windows, the GL backend runs Bevy's render and built-in camera schedules on one thread
+/// to limit context lock contention.
 pub struct EguiBevyPlugin {
     ui: Arc<UiCallback>,
     shared_viewports: bool,
@@ -341,7 +341,8 @@ impl EguiBevyPlugin {
         self
     }
 
-    /// Sets the native Bevy app's update cadence. Requires the `winit` feature and `WinitPlugin`.
+    /// Sets the initial native update cadence. Requires the `winit` feature and `WinitPlugin`.
+    /// Change the [`UpdateMode`] resource to select a different preset at runtime.
     ///
     /// Every preset except [`UpdateMode::Inherit`] uses a low-power wait while all displayed
     /// native windows are minimized, and resumes the chosen cadence when any window is restored.
@@ -720,7 +721,7 @@ impl Plugin for EguiBevyPlugin {
             );
 
         #[cfg(target_os = "windows")]
-        render_app.add_systems(RenderStartup, windows_gl::configure_render_executor);
+        render_app.add_systems(RenderStartup, windows_gl::configure_render_executors);
         #[cfg(target_arch = "wasm32")]
         web_input::install();
         render_app.add_systems(Core2d, render_egui.after(Core2dSystems::PostProcess));

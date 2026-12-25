@@ -1,10 +1,14 @@
 # Changelog
 
+## [0.5.16]
+
+- Extend Windows GL single-threaded rendering to Bevy's `RenderGraph`, `Core2d`, and `Core3d` schedules. This reduces contention for the GL context during GPU resource preparation and camera rendering.
+
 ## [0.5.15]
 
 - Add four native app update presets through the optional `winit` feature and `EguiBevyPlugin::with_update_mode()`. `Inherit` uses the app's Bevy settings, and `Continuous` keeps updating while a window is visible. `Reactive` and `LowPower` wake on window input and egui repaint requests, with idle timeouts of 100 ms and 500 ms respectively.
 - Use a 500 ms low-power wait for `Continuous`, `Reactive`, and `LowPower` when all displayed native windows are minimized. Restoring any window resumes the selected preset.
-- Add `--update-mode` to the [multi-viewport example](examples/multi-viewport) to try each preset.
+- Switch presets at runtime through the `UpdateMode` resource. The Root Viewport displays the update rate next to its mode selector, and the rotating cubes show how each preset looks in the [multi-viewport example](examples/multi-viewport).
 
 ## [0.5.14]
 
@@ -82,6 +86,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.16]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.16
 [0.5.15]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.15
 [0.5.14]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.14
 [0.5.13]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.13

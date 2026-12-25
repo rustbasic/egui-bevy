@@ -23,7 +23,9 @@ From this directory, run:
 cargo run
 ```
 
-Run `cargo run -- --update-mode=reactive` to wake immediately for window input and update about every 100 ms when idle. The other choices are `inherit` (the default), `continuous`, and `low-power`. With an explicit preset, minimize the root and all open Deferred Viewports to try the all-minimized low-power behavior. Restore any window to resume the chosen cadence.
+Use **Update mode** at the top of the Root Viewport to switch presets while the example runs. The **updates/s** reading counts Bevy app updates over roughly one second. Move the pointer away from the windows and watch the rotating cubes to compare the idle cadence of **Continuous**, **Reactive**, and **LowPower**.
+
+The `--update-mode` command-line argument sets the startup mode. It accepts `inherit` (the default), `continuous`, `reactive`, and `low-power`. With an explicit preset, minimize the root and all open Deferred Viewports to try the all-minimized low-power behavior. Restore any window to resume the chosen cadence.
 
 ## Run in a browser with Trunk
 
