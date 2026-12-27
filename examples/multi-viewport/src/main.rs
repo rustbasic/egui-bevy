@@ -1,4 +1,6 @@
 use bevy::{camera::visibility::RenderLayers, prelude::*, render::render_resource::TextureFormat};
+#[cfg(not(target_arch = "wasm32"))]
+use egui_bevy::show_switchable_viewport;
 use egui_bevy::{
     EguiBevyPlugin, EguiBevySet, EguiImagePointerInput, EguiViewport, EguiWindowKeyboardInputs,
     EguiWindowPointerInputs, RenderBackend, ViewportDisplayMode, render_plugin_with_backend,
@@ -107,10 +109,7 @@ fn run_app(#[cfg(not(target_arch = "wasm32"))] mode: egui_bevy::UpdateMode) {
             .chain()
             .after(EguiBevySet::RunUi),
     )
-    .add_systems(
-        Update,
-        sync_mapped_viewport_visibility.after(EguiBevySet::RunUi),
-    );
+    .add_systems(Update, sync_viewport_visibility.after(EguiBevySet::RunUi));
     #[cfg(not(target_arch = "wasm32"))]
     update_controls.install(&mut app);
     app.run();
@@ -153,6 +152,11 @@ fn show_root_viewport(
                 {
                     restore_native_viewport(ctx, viewport_ids[index]);
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                if index == 1 && deferred_viewport_open[index] {
+                    show_title_bar_settings(ui, viewport_ids[index]);
+                    show_resizable_setting(ui, viewport_ids[index], "Automatic Preview resizable");
+                }
             });
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -171,6 +175,7 @@ fn show_root_viewport(
                 ctx.data_mut(|data| data.insert_temp(id, !open));
             }
             if open {
+                show_title_bar_settings(ui, viewport);
                 let decorations_id = egui::Id::from(viewport).with("decorations");
                 let mut decorations = ctx
                     .data(|data| data.get_temp::<bool>(decorations_id))
@@ -185,23 +190,46 @@ fn show_root_viewport(
                         egui::ViewportCommand::Decorations(decorations),
                     );
                 }
-                let resizable_id = egui::Id::from(viewport).with("resizable");
-                let mut resizable = ctx
-                    .data(|data| data.get_temp::<bool>(resizable_id))
-                    .unwrap_or(true);
-                if ui
-                    .checkbox(&mut resizable, "Transparent Preview resizable")
-                    .changed()
-                {
-                    ctx.data_mut(|data| data.insert_temp(resizable_id, resizable));
-                    ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Resizable(resizable));
-                }
+                show_resizable_setting(ui, viewport, "Transparent Preview resizable");
                 if ui.button("Restore Transparent Preview").clicked() {
                     restore_native_viewport(ctx, viewport);
                 }
             }
         }
     });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn title_bar_option(context: &egui::Context, viewport: egui::ViewportId, key: &str) -> bool {
+    context
+        .data(|data| data.get_temp(egui::Id::from(viewport).with(key)))
+        .unwrap_or(true)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn show_title_bar_settings(ui: &mut egui::Ui, viewport: egui::ViewportId) {
+    for (key, label) in [
+        ("show_mode_switch", "Title bar mode switch"),
+        ("show_close_button", "Title bar close button"),
+    ] {
+        let mut enabled = title_bar_option(ui.ctx(), viewport, key);
+        if ui.checkbox(&mut enabled, label).changed() {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(egui::Id::from(viewport).with(key), enabled));
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn show_resizable_setting(ui: &mut egui::Ui, viewport: egui::ViewportId, label: &str) {
+    let mut resizable = title_bar_option(ui.ctx(), viewport, "resizable");
+    if ui.checkbox(&mut resizable, label).changed() {
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(egui::Id::from(viewport).with("resizable"), resizable);
+        });
+        ui.ctx()
+            .send_viewport_cmd_to(viewport, egui::ViewportCommand::Resizable(resizable));
+    }
 }
 
 fn show_inspector_contents(ui: &mut egui::Ui, text: &Arc<Mutex<String>>) {
@@ -320,7 +348,7 @@ fn show_ui(
     ctx: &egui::Context,
     viewport_ids: [egui::ViewportId; 3],
     image_input: &ImageSceneInput,
-    image_targets: Arc<Mutex<Option<Vec<Handle<Image>>>>>,
+    image_targets: Arc<Mutex<Option<ImageTargets>>>,
     viewport_texts: ViewportTexts,
     mapped_visibility: Arc<Mutex<SharedViewportVisibility>>,
     #[cfg(not(target_arch = "wasm32"))] update_controls: &update_controls::UpdateControls,
@@ -364,12 +392,23 @@ fn show_ui(
         #[cfg(not(target_arch = "wasm32"))]
         update_controls,
     );
+    let targets = image_targets.lock().unwrap().clone();
     #[cfg(not(target_arch = "wasm32"))]
-    show_transparent_preview(ctx);
+    let transparent_preview_embedded = show_transparent_preview(
+        ctx,
+        targets
+            .as_ref()
+            .map(|targets| targets.transparent_preview.clone()),
+    );
+    let images = targets.as_ref().map(|targets| &targets.scenes);
     {
         let mut visibility = mapped_visibility.lock().unwrap();
         visibility.deferred_open = deferred_viewport_open;
         visibility.image_target_open = image_target_open;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            visibility.transparent_preview_embedded = transparent_preview_embedded;
+        }
     }
     for ((viewport_id, viewport_open), image_open) in viewport_ids
         .into_iter()
@@ -411,7 +450,6 @@ fn show_ui(
             show_scene_controls_contents as PanelContents,
         ),
     ];
-    let images = image_targets.lock().unwrap().clone();
     for (index, (deferred_title, image_title, panel_title, text, contents)) in
         panels.into_iter().enumerate()
     {
@@ -419,10 +457,7 @@ fn show_ui(
         let panel = move |ui: &mut egui::Ui| {
             show_viewport_panel(ui, &visibility, index, |ui| contents(ui, &text));
         };
-        let image = images
-            .as_ref()
-            .and_then(|images| images.get(index))
-            .cloned();
+        let image = images.and_then(|images| images.get(index)).cloned();
         if image_target_open[index]
             && let Some(image) = &image
         {
@@ -463,62 +498,92 @@ fn show_ui(
                 },
             );
         }
-        if deferred_viewport_open[index] {
-            show_viewport_deferred_with_mode(
-                ctx,
-                viewport_ids[index],
-                egui::ViewportBuilder::default().with_title(deferred_title),
-                ViewportDisplayMode::Deferred,
-                move |ui, class| {
-                    let contents = |ui: &mut egui::Ui| {
-                        panel(ui);
-                        if let Some(image) = &image {
-                            ui.collapsing("Camera preview", |ui| {
-                                if let Some(texture) = request_image_texture(ui.ctx(), image) {
-                                    ui.add(egui::Image::new(egui::load::SizedTexture::new(
-                                        texture,
-                                        egui::vec2(160.0, 120.0),
-                                    )));
-                                } else {
-                                    ui.label("Waiting for camera image...");
-                                }
-                            });
-                        }
-                    };
-                    if class == egui::ViewportClass::EmbeddedWindow {
-                        contents(ui);
-                    } else {
-                        egui::Window::new(panel_title).show(ui.ctx(), |ui| {
-                            contents(ui);
-                            ui.label("A / D: move the box left or right.");
-                            #[cfg(not(target_arch = "wasm32"))]
-                            show_native_window_controls(ui, deferred_title);
+        if deferred_viewport_open[index] || index == 1 {
+            let viewport = viewport_ids[index];
+            let builder = egui::ViewportBuilder::default().with_title(deferred_title);
+            let draw = move |ui: &mut egui::Ui, class| {
+                let contents = |ui: &mut egui::Ui| {
+                    panel(ui);
+                    if let Some(image) = &image {
+                        ui.collapsing("Camera preview", |ui| {
+                            if let Some(texture) = request_image_texture(ui.ctx(), image) {
+                                ui.add(egui::Image::new(egui::load::SizedTexture::new(
+                                    texture,
+                                    egui::vec2(160.0, 120.0),
+                                )));
+                            } else {
+                                ui.label("Waiting for camera image...");
+                            }
                         });
                     }
-                },
-            );
+                };
+                if class == egui::ViewportClass::EmbeddedWindow {
+                    contents(ui);
+                } else {
+                    egui::Window::new(panel_title).show(ui.ctx(), |ui| {
+                        contents(ui);
+                        ui.label("A / D: move the box left or right.");
+                        #[cfg(not(target_arch = "wasm32"))]
+                        show_native_window_controls(ui, deferred_title);
+                    });
+                }
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            if index == 1 {
+                let mode_id = egui::Id::from(viewport).with("display_mode");
+                let mut mode = ctx
+                    .data(|data| data.get_temp(mode_id))
+                    .unwrap_or(ViewportDisplayMode::Deferred);
+                let mut open = deferred_viewport_open[index];
+                show_switchable_viewport(
+                    ctx,
+                    viewport,
+                    builder
+                        .with_title("Automatic Preview")
+                        .with_resizable(title_bar_option(ctx, viewport, "resizable"))
+                        .with_close_button(title_bar_option(ctx, viewport, "show_close_button")),
+                    &mut mode,
+                    &mut open,
+                    title_bar_option(ctx, viewport, "show_mode_switch"),
+                    draw,
+                );
+                ctx.data_mut(|data| data.insert_temp(mode_id, mode));
+                if !open && deferred_viewport_open[index] {
+                    mapped_visibility.lock().unwrap().deferred_open[index] = false;
+                }
+                continue;
+            }
+            if deferred_viewport_open[index] {
+                show_viewport_deferred_with_mode(
+                    ctx,
+                    viewport,
+                    builder,
+                    ViewportDisplayMode::Deferred,
+                    draw,
+                );
+            }
         }
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn show_transparent_preview(context: &egui::Context) {
+fn show_transparent_preview(context: &egui::Context, image: Option<Handle<Image>>) -> bool {
     let viewport = transparent_viewport();
     let open_id = egui::Id::from(viewport).with("open");
-    if !context
+    let mut open = context
         .data(|data| data.get_temp::<bool>(open_id))
-        .unwrap_or_default()
-    {
-        return;
-    }
+        .unwrap_or_default();
+    let mode_id = egui::Id::from(viewport).with("display_mode");
+    let mut mode = context
+        .data(|data| data.get_temp(mode_id))
+        .unwrap_or(ViewportDisplayMode::Deferred);
     const TITLE: &str = "Transparent Preview";
     let decorations = context
         .data(|data| data.get_temp::<bool>(egui::Id::from(viewport).with("decorations")))
         .unwrap_or(true);
-    let resizable = context
-        .data(|data| data.get_temp::<bool>(egui::Id::from(viewport).with("resizable")))
-        .unwrap_or(true);
-    show_viewport_deferred_with_mode(
+    let resizable = title_bar_option(context, viewport, "resizable");
+    let previously_open = open;
+    show_switchable_viewport(
         context,
         viewport,
         egui::ViewportBuilder::default()
@@ -526,10 +591,25 @@ fn show_transparent_preview(context: &egui::Context) {
             .with_inner_size([420.0, 340.0])
             .with_transparent(true)
             .with_decorations(decorations)
+            .with_close_button(title_bar_option(context, viewport, "show_close_button"))
             .with_resizable(resizable)
             .with_always_on_top(),
-        ViewportDisplayMode::Deferred,
-        move |ui, _| {
+        &mut mode,
+        &mut open,
+        title_bar_option(context, viewport, "show_mode_switch"),
+        move |ui, class| {
+            if class == egui::ViewportClass::EmbeddedWindow {
+                if let Some(texture) = image
+                    .as_ref()
+                    .and_then(|image| request_image_texture(ui.ctx(), image))
+                {
+                    ui.add(egui::Image::new(egui::load::SizedTexture::new(
+                        texture,
+                        egui::vec2(280.0, 210.0),
+                    )));
+                }
+                return;
+            }
             egui::Window::new("Preview controls").show(ui.ctx(), |ui| {
                 if ui.button("Close preview").clicked() {
                     ui.ctx().data_mut(|data| data.insert_temp(open_id, false));
@@ -539,6 +619,13 @@ fn show_transparent_preview(context: &egui::Context) {
             });
         },
     );
+    context.data_mut(|data| {
+        data.insert_temp(mode_id, mode);
+        if open != previously_open {
+            data.insert_temp(open_id, open);
+        }
+    });
+    open && mode == ViewportDisplayMode::Embedded
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -627,11 +714,24 @@ struct MappedViewportVisibility(Arc<Mutex<SharedViewportVisibility>>);
 struct SharedViewportVisibility {
     deferred_open: [bool; 3],
     image_target_open: [bool; 3],
+    #[cfg(not(target_arch = "wasm32"))]
+    transparent_preview_embedded: bool,
     initialized: bool,
 }
 
 #[derive(Resource, Clone)]
-struct ImageTargetHandle(Arc<Mutex<Option<Vec<Handle<Image>>>>>);
+struct ImageTargetHandle(Arc<Mutex<Option<ImageTargets>>>);
+
+#[derive(Clone)]
+struct ImageTargets {
+    scenes: [Handle<Image>; 3],
+    #[cfg(not(target_arch = "wasm32"))]
+    transparent_preview: Handle<Image>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Component)]
+struct TransparentPreviewCamera;
 
 #[derive(Clone, Default)]
 struct ViewportTexts {
@@ -653,19 +753,25 @@ enum SceneAction {
 struct SceneCamera(egui::ViewportId);
 
 #[cfg(target_arch = "wasm32")]
-fn sync_mapped_viewport_visibility(_visibility: Res<MappedViewportVisibility>) {
+fn sync_viewport_visibility(_visibility: Res<MappedViewportVisibility>) {
     // WASM renders this viewport in the root canvas, so there is no secondary Bevy window to toggle.
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn sync_mapped_viewport_visibility(
+fn sync_viewport_visibility(
     visibility: Res<MappedViewportVisibility>,
     mut windows: Query<(&EguiViewport, &mut Window)>,
+    mut preview_cameras: Query<&mut Camera, With<TransparentPreviewCamera>>,
 ) {
-    let visible = visibility.0.lock().unwrap().deferred_open[0];
+    let visibility = visibility.0.lock().unwrap();
     for (viewport, mut window) in &mut windows {
         if viewport.0 == mapped_viewport() {
-            window.visible = visible;
+            window.visible = visibility.deferred_open[0];
+        }
+    }
+    for mut camera in &mut preview_cameras {
+        if camera.is_active != visibility.transparent_preview_embedded {
+            camera.is_active = visibility.transparent_preview_embedded;
         }
     }
 }
@@ -696,18 +802,21 @@ fn setup(
     mut images: ResMut<Assets<Image>>,
     image_target: Res<ImageTargetHandle>,
 ) {
-    let targets: Vec<_> = (0..3)
-        .map(|_| {
-            images.add(Image::new_target_texture(
-                320,
-                240,
-                TextureFormat::Rgba8Unorm,
-                Some(TextureFormat::Rgba8UnormSrgb),
-            ))
-        })
-        .collect();
-    *image_target.0.lock().unwrap() = Some(targets.clone());
+    let mut create_target = || {
+        images.add(Image::new_target_texture(
+            320,
+            240,
+            TextureFormat::Rgba8Unorm,
+            Some(TextureFormat::Rgba8UnormSrgb),
+        ))
+    };
+    let targets = ImageTargets {
+        scenes: std::array::from_fn(|_| create_target()),
+        #[cfg(not(target_arch = "wasm32"))]
+        transparent_preview: create_target(),
+    };
     for (index, (target, color)) in targets
+        .scenes
         .iter()
         .zip([
             Color::srgb(0.95, 0.45, 0.2),
@@ -737,6 +846,27 @@ fn setup(
             Vec3::ZERO,
         );
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let orbit = OrbitCamera::default();
+        // Match the transparent Deferred window's alpha while using the same green cube.
+        commands.spawn((
+            Camera3d::default(),
+            Camera {
+                clear_color: bevy::camera::ClearColorConfig::Custom(Color::NONE),
+                is_active: false,
+                ..default()
+            },
+            orbit_transform(&orbit),
+            orbit,
+            RenderLayers::layer(2),
+            bevy::camera::RenderTarget::Image(targets.transparent_preview.clone().into()),
+            SceneCamera(automatic_viewport()),
+            TransparentPreviewCamera,
+        ));
+    }
+    *image_target.0.lock().unwrap() = Some(targets);
 
     let orbit = OrbitCamera::default();
     commands.spawn((

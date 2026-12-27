@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.19]
+
+- Add `show_switchable_viewport()` with a title-bar button to switch between Embedded and Deferred modes. The switch and close buttons can be enabled independently for each viewport.
+- Add thin outlines to Deferred Viewports with library-managed title bars and resize grips on Windows and Linux. Windows layered windows now show a 1-point border and a two-line corner grip, with wider drag targets and a color highlight on hover or resize.
+- Honor `ViewportBuilder::with_transparent(true)` in Embedded mode so the parent viewport shows through the background. **Automatic Preview** and **Transparent Preview** demonstrate switching, resizing, and transparency in the [multi-viewport example](examples/multi-viewport).
+- Remove the deprecated `image_texture()` alias. Use `request_image_texture()` with the same arguments.
+
 ## [0.5.18]
 
 - Show an optional title bar on Windows layered Deferred Viewports with `ViewportBuilder::with_decorations(true)` or `ViewportCommand::Decorations(bool)`. Drag the title bar to move the entire window.
@@ -96,6 +103,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.19]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.19
 [0.5.18]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.18
 [0.5.17]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.17
 [0.5.16]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.16

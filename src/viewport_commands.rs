@@ -1,4 +1,4 @@
-use bevy::{prelude::*, window::Window};
+use bevy::{math::CompassOctant, prelude::*, window::Window};
 use egui::{OrderedViewportIdMap, ViewportClass, ViewportCommand, ViewportId, ViewportOutput};
 
 pub(super) fn queue_viewport_commands(
@@ -23,6 +23,8 @@ pub(super) fn queue_viewport_commands(
                     ViewportCommand::Title(_)
                         | ViewportCommand::Decorations(_)
                         | ViewportCommand::Resizable(_)
+                        | ViewportCommand::StartDrag
+                        | ViewportCommand::BeginResize(_)
                         | ViewportCommand::InnerSize(_)
                         | ViewportCommand::OuterPosition(_)
                         | ViewportCommand::Minimized(_)
@@ -42,6 +44,13 @@ pub(super) fn queue_viewport_commands(
                 return;
             };
             for command in updates {
+                if let ViewportCommand::Decorations(visible) = command
+                    && let Some(mut title) =
+                        entity.get_mut::<super::viewport_chrome::NativeTitleBar>()
+                {
+                    title.visible = visible;
+                    continue;
+                }
                 #[cfg(target_os = "windows")]
                 if let ViewportCommand::Decorations(decorations) = command
                     && let Some(mut target) =
@@ -57,6 +66,22 @@ pub(super) fn queue_viewport_commands(
                     ViewportCommand::Title(title) => window.title = title,
                     ViewportCommand::Decorations(decorations) => window.decorations = decorations,
                     ViewportCommand::Resizable(resizable) => window.resizable = resizable,
+                    ViewportCommand::StartDrag if window.visible => window.start_drag_move(),
+                    ViewportCommand::BeginResize(direction)
+                        if window.visible && window.resizable =>
+                    {
+                        use egui::ResizeDirection as Direction;
+                        window.start_drag_resize(match direction {
+                            Direction::North => CompassOctant::North,
+                            Direction::NorthEast => CompassOctant::NorthEast,
+                            Direction::East => CompassOctant::East,
+                            Direction::SouthEast => CompassOctant::SouthEast,
+                            Direction::South => CompassOctant::South,
+                            Direction::SouthWest => CompassOctant::SouthWest,
+                            Direction::West => CompassOctant::West,
+                            Direction::NorthWest => CompassOctant::NorthWest,
+                        });
+                    }
                     ViewportCommand::InnerSize(size) => {
                         // egui points include its zoom; Bevy logical pixels already account for DPI.
                         let size = size * zoom_factor;
@@ -128,6 +153,10 @@ mod tests {
                 .send_viewport_cmd_to(child_id, ViewportCommand::Maximized(true));
             ui.ctx()
                 .send_viewport_cmd_to(child_id, ViewportCommand::Resizable(false));
+            ui.ctx().send_viewport_cmd_to(
+                child_id,
+                ViewportCommand::BeginResize(egui::ResizeDirection::SouthEast),
+            );
         });
         let mut input = egui::RawInput {
             viewport_id: child_id,
@@ -172,6 +201,7 @@ mod tests {
         let mut inspector = world.get_mut::<Window>(child).unwrap();
         assert_eq!(inspector.title, "Inspector");
         assert!(!inspector.resizable);
+        assert_eq!(inspector.internal.take_resize_request(), None);
         assert_eq!(inspector.resolution.size(), Vec2::new(600.0, 400.0));
         let position = bevy::window::WindowPosition::At(IVec2::new(-225, 152));
         assert_eq!(inspector.position, position);
@@ -195,6 +225,10 @@ mod tests {
                 .send_viewport_cmd_to(child_id, ViewportCommand::Resizable(true));
             ui.ctx().send_viewport_cmd_to(
                 child_id,
+                ViewportCommand::BeginResize(egui::ResizeDirection::SouthEast),
+            );
+            ui.ctx().send_viewport_cmd_to(
+                child_id,
                 ViewportCommand::OuterPosition(egui::pos2(f32::INFINITY, 81.0)),
             );
         });
@@ -212,11 +246,16 @@ mod tests {
         assert_eq!(inspector.internal.take_minimize_request(), Some(false));
         assert_eq!(inspector.internal.take_maximize_request(), Some(false));
         assert!(inspector.resizable);
+        assert_eq!(
+            inspector.internal.take_resize_request(),
+            Some(CompassOctant::SouthEast)
+        );
         for entity in [root, unrelated] {
             let mut window = world.get_mut::<Window>(entity).unwrap();
             assert_eq!(window.position, bevy::window::WindowPosition::Automatic);
             assert_eq!(window.internal.take_minimize_request(), None);
             assert_eq!(window.internal.take_maximize_request(), None);
+            assert_eq!(window.internal.take_resize_request(), None);
         }
     }
 }

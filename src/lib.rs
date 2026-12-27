@@ -53,8 +53,10 @@ mod ui;
 mod update_mode;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 pub use update_mode::UpdateMode;
+mod viewport_chrome;
 #[cfg(not(target_arch = "wasm32"))]
 mod viewport_commands;
+pub use viewport_chrome::show_switchable_viewport;
 #[cfg(target_arch = "wasm32")]
 mod web_canvas_glyphs;
 #[cfg(target_arch = "wasm32")]
@@ -230,15 +232,6 @@ pub fn request_image_texture(
         state.requested.insert(image_id, image.clone());
         state.texture_ids.get(&image_id).copied()
     })
-}
-
-/// Compatibility name for [`request_image_texture`].
-#[deprecated(note = "Use request_image_texture instead")]
-pub fn image_texture(
-    context: &egui::Context,
-    image: &Handle<bevy::image::Image>,
-) -> Option<egui::TextureId> {
-    request_image_texture(context, image)
 }
 
 type UiCallback = dyn Fn(&egui::Context) + Send + Sync + 'static;
