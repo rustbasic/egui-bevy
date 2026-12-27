@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.20]
+
+- Keep unused Bevy image registrations for up to 10 seconds per renderer. When an image returns to view within that window, `request_image_texture()` can reuse its existing `TextureId`. The idle cache evicts the oldest unused registrations first above 256 entries or an estimated 64 MiB.
+- Run sRGB fallback copies only for images egui draws, so keeping an image registered while it is offscreen adds no copy work.
+
 ## [0.5.19]
 
 - Add `show_switchable_viewport()` with a title-bar button to switch between Embedded and Deferred modes. The switch and close buttons can be enabled independently for each viewport.
@@ -103,6 +108,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.20]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.20
 [0.5.19]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.19
 [0.5.18]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.18
 [0.5.17]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.17
