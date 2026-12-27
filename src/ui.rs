@@ -1,5 +1,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use super::EguiViewport;
+#[cfg(not(target_arch = "wasm32"))]
+use super::viewport_chrome::{self, NativeTitleBar};
 #[cfg(target_arch = "wasm32")]
 use super::web_input;
 use super::{
@@ -131,6 +133,7 @@ pub(super) fn run_ui(
     mut primary_pointer: ResMut<EguiPointerState>,
     mut clipboard: ResMut<Clipboard>,
     mut windows: Query<&mut Window>,
+    #[cfg(not(target_arch = "wasm32"))] native_titles: Query<&NativeTitleBar>,
     #[cfg(target_os = "windows")] mut layered_targets: Query<
         &mut super::transparent_viewport::LayeredTarget,
     >,
@@ -237,6 +240,8 @@ pub(super) fn run_ui(
         return;
     };
     let context = root_ui.context.clone();
+    #[cfg(not(target_arch = "wasm32"))]
+    viewport_chrome::begin_frame(&context, &states.closed_viewports);
     let root_texture_ids = root_ui.image_texture_ids.clone();
     let root_scale = root_ui.pixels_per_point;
     let root_id = root_ui.viewport_id;
@@ -271,6 +276,8 @@ pub(super) fn run_ui(
         is_using_pointer: context.egui_is_using_pointer(),
     };
     let mut outputs = vec![(primary, root_packet, root_pointer)];
+    #[cfg(not(target_arch = "wasm32"))]
+    let title_requests = viewport_chrome::native_title_requests(&context);
     #[cfg(not(target_arch = "wasm32"))]
     {
         // Keep closed viewports suppressed while requested; dropping the request permits reopening.
@@ -393,9 +400,28 @@ pub(super) fn run_ui(
                     &viewport.builder,
                 );
             }
-            let window_entity = commands
-                .spawn((window, cursor, EguiViewport(viewport_id)))
-                .id();
+            let window_entity = if let Some(title_request) = title_requests.get(&viewport_id) {
+                window.decorations = false;
+                if let Some(resizable) = viewport.builder.resizable {
+                    window.resizable = resizable;
+                }
+                commands
+                    .spawn((
+                        window,
+                        cursor,
+                        EguiViewport(viewport_id),
+                        NativeTitleBar {
+                            visible: title_request.visible,
+                            #[cfg(target_os = "windows")]
+                            windows_resize: None,
+                        },
+                    ))
+                    .id()
+            } else {
+                commands
+                    .spawn((window, cursor, EguiViewport(viewport_id)))
+                    .id()
+            };
             let camera = commands
                 .spawn((
                     Camera3d::default(),
@@ -458,20 +484,50 @@ pub(super) fn run_ui(
         let input = make_raw_input(ui, child_viewports);
         #[cfg(target_os = "windows")]
         let mut layered_target = layered_targets.get_mut(*entity).ok();
-        #[cfg(target_os = "windows")]
-        let (input, title, title_bar_height) = {
-            use super::transparent_viewport::TITLE_BAR_HEIGHT;
-
-            let title = layered_target
+        #[cfg(not(target_arch = "wasm32"))]
+        let (input, title, title_bar_height, title_buttons, native_caption_drag, native_frame) = {
+            let managed = native_titles.get(*entity).ok();
+            let custom_visible = managed.is_some_and(|title| title.visible);
+            let window = windows.get(*entity).ok();
+            #[cfg(target_os = "windows")]
+            let native_caption_drag = layered_target.is_some();
+            #[cfg(not(target_os = "windows"))]
+            let native_caption_drag = false;
+            #[cfg(target_os = "windows")]
+            let layered_visible = layered_target
                 .as_ref()
-                .filter(|target| target.decorations)
-                .and_then(|_| windows.get(*entity).ok())
-                .map(|window| window.title.as_str());
+                .is_some_and(|target| target.decorations);
+            #[cfg(not(target_os = "windows"))]
+            let layered_visible = false;
+            let title = if custom_visible || (managed.is_none() && layered_visible) {
+                window.map(|window| window.title.as_str())
+            } else {
+                None
+            };
+            let native_frame = window.and_then(|window| {
+                #[cfg(target_os = "windows")]
+                let native_resize = managed
+                    .and_then(|title| title.windows_resize.as_ref())
+                    .map(|frame| frame.resize_state());
+                #[cfg(not(target_os = "windows"))]
+                let native_resize = None;
+                (managed.is_some()
+                    && !native_caption_drag
+                    && window.mode == bevy::window::WindowMode::Windowed
+                    && (!window.transparent || custom_visible || window.resizable))
+                    .then_some((window.resizable, native_resize))
+            });
+            let title_buttons = title_requests
+                .get(&ui.viewport_id)
+                .map(|title| title.buttons)
+                .unwrap_or_default();
             let mut input = input;
             let title_bar_height = if title.is_some() {
                 input
                     .screen_rect
-                    .map_or(TITLE_BAR_HEIGHT, |rect| rect.height().min(TITLE_BAR_HEIGHT))
+                    .map_or(viewport_chrome::TITLE_BAR_HEIGHT, |rect| {
+                        rect.height().min(viewport_chrome::TITLE_BAR_HEIGHT)
+                    })
             } else {
                 0.0
             };
@@ -480,27 +536,52 @@ pub(super) fn run_ui(
                 top: title_bar_height,
                 ..Default::default()
             }));
-            (input, title, title_bar_height)
+            (
+                input,
+                title,
+                title_bar_height,
+                title_buttons,
+                native_caption_drag,
+                native_frame,
+            )
         };
         let mut pointer = EguiPointerState::default();
         let keyboard_capture = &mut ui.keyboard_capture;
+        #[cfg(not(target_arch = "wasm32"))]
+        let viewport_id = ui.viewport_id;
         let packet =
             run_image_texture_frame(&context, &ui.image_texture_ids, ui.pixels_per_point, || {
                 context.run_ui(input, |ui| {
-                    #[cfg(target_os = "windows")]
-                    if let Some(title) = title {
-                        super::transparent_viewport::show_title_bar(
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let title_actions_width = title.map_or(0.0, |title| {
+                        viewport_chrome::show_native_title_bar(
                             &context,
                             title,
+                            viewport_id,
                             title_bar_height,
-                        );
-                    }
+                            title_buttons,
+                            native_caption_drag,
+                        )
+                    });
+                    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "windows")))]
+                    let _ = title_actions_width;
                     #[cfg(target_os = "windows")]
                     if let Some(target) = layered_target.as_deref_mut() {
                         target.title_bar_height =
                             (title_bar_height * context.pixels_per_point()).round() as u32;
+                        target.title_bar_actions_width =
+                            (title_actions_width * context.pixels_per_point()).ceil() as u32;
                     }
                     keyboard_capture.run(&context, || callback(ui));
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some((resizable, native_resize)) = native_frame {
+                        viewport_chrome::show_native_frame(
+                            ui,
+                            viewport_id,
+                            resizable,
+                            native_resize,
+                        );
+                    }
                     // run_ui restores the parent viewport afterward.
                     pointer = EguiPointerState {
                         pointer_over_egui: context.is_pointer_over_egui(),

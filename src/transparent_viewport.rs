@@ -12,37 +12,7 @@ use std::sync::{Arc, Mutex};
 #[cfg(target_os = "windows")]
 mod layered;
 #[cfg(target_os = "windows")]
-pub(super) use layered::LayeredTarget;
-
-#[cfg(target_os = "windows")]
-pub(super) const TITLE_BAR_HEIGHT: f32 = 28.0;
-
-#[cfg(target_os = "windows")]
-pub(super) fn show_title_bar(context: &egui::Context, title: &str, height: f32) {
-    let viewport = context.viewport_rect();
-    egui::Area::new(egui::Id::unique("egui-bevy-layered-title-bar"))
-        .order(egui::Order::Foreground)
-        .fixed_pos(viewport.min)
-        .constrain_to(viewport)
-        .fade_in(false)
-        .show(context, |ui| {
-            let (rect, _) =
-                ui.allocate_exact_size(egui::vec2(viewport.width(), height), egui::Sense::hover());
-            // Fully transparent pixels do not receive mouse input on a layered window.
-            ui.painter()
-                .rect_filled(rect, 0.0, ui.visuals().window_fill().to_opaque());
-            let text_rect = rect.shrink2(egui::vec2(8.0_f32.min(rect.width() / 2.0), 0.0));
-            ui.scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(text_rect)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                |ui| {
-                    ui.shrink_clip_rect(text_rect);
-                    ui.add(egui::Label::new(title).truncate().selectable(false));
-                },
-            );
-        });
-}
+pub(super) use layered::{LayeredTarget, NativeResizeFrame};
 
 #[derive(Resource, Clone, Default)]
 struct SurfaceInstance(Arc<Mutex<Option<RenderInstance>>>);
@@ -105,6 +75,10 @@ pub(super) fn install(app: &mut App) {
                 .chain()
                 .before(bevy::asset::AssetEventSystems)
                 .before(bevy::camera::CameraUpdateSystems),
+        );
+        app.add_systems(
+            PostUpdate,
+            layered::install_native_resize_frames.after(resolve_transparency),
         );
     }
     #[cfg(not(target_os = "windows"))]

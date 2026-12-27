@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.5.0–0.5.18 | 0.38.1 | ^0.20.0 |
+| 0.5.0–0.5.19 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
@@ -66,7 +66,7 @@ For a single Bevy window, the plugin also filters Bevy's global `ButtonInput<Mou
 Enable the `winit` feature to select a preset for the whole app. Add `EguiBevyPlugin` after Bevy's `WinitPlugin`, as provided by `egui_bevy::default_plugins()`. On Linux, enable the appropriate Bevy window backend (`x11` or `wayland`) in the app.
 
 ```toml
-egui-bevy = { version = "0.5.18", features = ["winit"] }
+egui-bevy = { version = "0.5.19", features = ["winit"] }
 ```
 
 ```rust,ignore
@@ -117,17 +117,23 @@ The primary window is the root viewport. Existing secondary Bevy windows are ass
 
 Use `show_viewport_deferred_with_mode` with `ViewportDisplayMode::Embedded` to display a viewport inside its parent. Native windows handle egui's `ViewportCommand::Title`, `Decorations`, `Resizable`, `InnerSize`, `OuterPosition`, `Minimized`, `Maximized`, and `Focus`, subject to window manager support. Use `ctx.send_viewport_cmd()` for the current window or `ctx.send_viewport_cmd_to()` with a viewport ID to address another window. Pass `false` to `Minimized` or `Maximized` to restore that state. `OuterPosition` uses egui points in desktop space.
 
+Use `show_switchable_viewport()` for a library-managed title bar in both Embedded and Deferred modes. Pass the viewport's `mode`, `open` state, and a per-viewport flag for the mode switch. `ViewportBuilder::with_close_button(bool)` controls the close button independently. The mode switch sits immediately to the left of the close button or at the right edge when the close button is hidden.
+
+`ViewportBuilder::with_resizable(bool)` controls resizing in both modes. Library-managed Deferred windows have a thin outline. On Windows and Linux, a two-line corner grip appears when resizing is enabled. Try the switch, close, and resize controls in **Automatic Preview** in the [multi-viewport example](examples/multi-viewport).
+
 Use `show_window_in_ui()` to place a floating egui window inside an Embedded Viewport. Pressing the inner window brings the entire viewport to the front of the root window stack.
 
 Use `egui::ViewportBuilder::with_transparent(true)` with a library-created Deferred Viewport for per-pixel transparency. The generated camera clears to transparent and carries `EguiViewport(viewport_id)` so the app can configure its scene layers and transform. With no alpha-capable window surface on Windows, egui-bevy renders the camera and egui to an image and presents it in a layered window. The standard builder also provides `with_always_on_top()` and `with_mouse_passthrough(true)` for desktop overlays.
 
+With `show_switchable_viewport()`, the same transparency flag lets the parent viewport show through the embedded window's background. A Bevy camera image also needs an alpha-capable format and a transparent clear color, as shown by **Transparent Preview** in `multi-viewport`.
+
 Transparent viewports start without decorations by default. Set `with_decorations(true)` to show a title bar, or send `ViewportCommand::Decorations(bool)` to change its visibility while the window is open. On Windows layered windows, egui-bevy draws the title bar and Windows moves the entire viewport when you drag it. Try the **Transparent Preview title bar** checkbox in `multi-viewport`.
 
-Drag resizing is disabled by default for transparent viewports. Use `with_resizable(true)` when creating the window or `ViewportCommand::Resizable(bool)` while it is open. On Windows layered windows, resize by dragging the translucent edges or corners. `InnerSize` also works when drag resizing is disabled. The **Transparent Preview resizable** checkbox in `multi-viewport` starts enabled.
+Drag resizing is disabled by default for transparent Deferred Viewports. Use `with_resizable(true)` when creating the window or `ViewportCommand::Resizable(bool)` while it is open. Windows layered windows have a 1-point border and a two-line corner grip, with wider drag targets along the edges and corners. `InnerSize` also works when drag resizing is disabled. The **Transparent Preview resizable** checkbox in `multi-viewport` starts enabled.
 
 Each Windows layered window keeps its last presented frame while a GPU readback is pending. Readbacks resume after a minimized window is restored.
 
-Call `request_image_texture` inside any viewport that displays a Bevy image. Each native viewport registers its own texture ID. The multi-viewport example displays the same camera image in an embedded Image target and in the Deferred Viewport's **Camera preview**.
+Call `request_image_texture()` inside any viewport that displays a Bevy image. It replaces the deprecated `image_texture()` alias with the same arguments. Each native viewport registers its own texture ID. The multi-viewport example displays the same camera image in an embedded Image target and in the Deferred Viewport's **Camera preview**.
 
 To make a camera image interactive, allocate its rectangle with `egui::Sense::drag()`, draw the image and any overlay controls, then call `EguiImagePointerInput::from_response(&response)` on the image's response. Use `drag_motion(button)` and `wheel` for scene controls, and `hover_uv` for image-relative coordinates. A drag started on the exposed image continues across the overlay. The mouse wheel reaches the scene only over the exposed image.
 
