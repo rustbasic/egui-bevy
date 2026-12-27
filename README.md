@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.5.0–0.5.19 | 0.38.1 | ^0.20.0 |
+| 0.5.0–0.5.20 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
@@ -66,7 +66,7 @@ For a single Bevy window, the plugin also filters Bevy's global `ButtonInput<Mou
 Enable the `winit` feature to select a preset for the whole app. Add `EguiBevyPlugin` after Bevy's `WinitPlugin`, as provided by `egui_bevy::default_plugins()`. On Linux, enable the appropriate Bevy window backend (`x11` or `wayland`) in the app.
 
 ```toml
-egui-bevy = { version = "0.5.19", features = ["winit"] }
+egui-bevy = { version = "0.5.20", features = ["winit"] }
 ```
 
 ```rust,ignore
@@ -134,6 +134,8 @@ Drag resizing is disabled by default for transparent Deferred Viewports. Use `wi
 Each Windows layered window keeps its last presented frame while a GPU readback is pending. Readbacks resume after a minimized window is restored.
 
 Call `request_image_texture()` inside any viewport that displays a Bevy image. It replaces the deprecated `image_texture()` alias with the same arguments. Each native viewport registers its own texture ID. The multi-viewport example displays the same camera image in an embedded Image target and in the Deferred Viewport's **Camera preview**.
+
+Each renderer keeps image registrations for up to 10 seconds after they are no longer requested or drawn. When the same Bevy image scrolls back into view, `request_image_texture()` can reuse the cached `TextureId`. The idle cache holds up to 256 registrations and an estimated 64 MiB of texture data, evicting the oldest unused entries first. The sRGB fallback updates copies only for images drawn by egui.
 
 To make a camera image interactive, allocate its rectangle with `egui::Sense::drag()`, draw the image and any overlay controls, then call `EguiImagePointerInput::from_response(&response)` on the image's response. Use `drag_motion(button)` and `wheel` for scene controls, and `hover_uv` for image-relative coordinates. A drag started on the exposed image continues across the overlay. The mouse wheel reaches the scene only over the exposed image.
 

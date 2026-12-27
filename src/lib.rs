@@ -12,9 +12,7 @@ use bevy::{
         error_handler::{ErrorType, RenderError, RenderErrorHandler, RenderErrorPolicy},
         extract_resource::{ExtractResource, ExtractResourcePlugin},
         render_asset::RenderAssets,
-        render_resource::{
-            FilterMode, RenderPassDescriptor, TextureFormat, TextureViewDescriptor, TextureViewId,
-        },
+        render_resource::RenderPassDescriptor,
         renderer::{RenderContext, RenderDevice, ViewQuery},
         settings::{RenderCreation, WgpuSettings},
         sync_world::MainEntity,
@@ -165,8 +163,15 @@ fn render_plugin_with_settings(settings: WgpuSettings) -> bevy::render::RenderPl
 
 const IMAGE_TEXTURE_STATE_ID: &str = "egui-bevy-image-textures";
 type ImageAssetId = bevy::asset::AssetId<bevy::image::Image>;
-type ImageRequests = HashMap<ImageAssetId, Handle<bevy::image::Image>>;
+type ImageRequests = HashMap<ImageAssetId, ImageRequest>;
 type ImageTextureIds = Arc<Mutex<HashMap<ImageAssetId, egui::TextureId>>>;
+
+#[derive(Clone)]
+struct ImageRequest {
+    // Keep the asset alive between the UI pass and the renderer consuming this request.
+    _image: Handle<bevy::image::Image>,
+    texture_id: Option<egui::TextureId>,
+}
 
 #[derive(Clone, Default)]
 struct ImageTextureState {
@@ -216,6 +221,7 @@ fn run_image_texture_frame(
 /// Call this during each UI frame that displays the image. The current window or
 /// camera renderer registers it on a subsequent render frame. IDs are local to
 /// that renderer, so request the image inside each viewport that displays it.
+/// A bounded cache keeps recent registrations ready for reuse as images scroll out of view.
 ///
 /// Images use `Rgba8Unorm` or `Rgba8UnormSrgb` and store sRGB-encoded RGB values.
 /// A camera can render to an `Rgba8Unorm` image through an `Rgba8UnormSrgb` view
@@ -229,8 +235,15 @@ pub fn request_image_texture(
     context.data_mut(|data| {
         let state = data
             .get_temp_mut_or_default::<ImageTextureState>(egui::Id::unique(IMAGE_TEXTURE_STATE_ID));
-        state.requested.insert(image_id, image.clone());
-        state.texture_ids.get(&image_id).copied()
+        let texture_id = state.texture_ids.get(&image_id).copied();
+        state.requested.insert(
+            image_id,
+            ImageRequest {
+                _image: image.clone(),
+                texture_id,
+            },
+        );
+        texture_id
     })
 }
 
@@ -772,16 +785,10 @@ fn drop_stale_view_targets(
     }
 }
 
-struct RegisteredImageTexture {
-    id: egui::TextureId,
-    source_view: TextureViewId,
-    srgb_copy: Option<image_target::SrgbImageCopy>,
-}
-
 #[derive(Default)]
 struct WindowRenderCache {
     renderer: Option<Renderer>,
-    image_textures: HashMap<ImageAssetId, RegisteredImageTexture>,
+    image_textures: image_target::ImageTextureCache,
     paint_jobs: Option<Vec<egui::ClippedPrimitive>>,
     pixels_per_point: f32,
 }
@@ -884,86 +891,27 @@ fn render_egui(
             }
             renderer
         });
-        let requested = &packet.requested_images;
-        let mut texture_ids = HashMap::new();
-        for image_id in requested.keys() {
-            if let Some(image) = gpu_images.get(*image_id)
-                && image_target::is_supported(image)
-            {
-                let source_view = image.texture_view.id();
-                let previous = cache.image_textures.get(image_id);
-                if let Some(previous) = previous
-                    && previous.source_view == source_view
-                {
-                    texture_ids.insert(*image_id, previous.id);
-                    continue;
-                }
-
-                // egui expects the stored sRGB-encoded values. Use an alias when possible.
-                let descriptor = &image.texture_descriptor;
-                let has_unorm_view = descriptor.format == TextureFormat::Rgba8Unorm
-                    || descriptor.view_formats.contains(&TextureFormat::Rgba8Unorm);
-                let is_srgb = image.view_format().is_srgb();
-                let unorm_view = (is_srgb && has_unorm_view).then(|| {
-                    image.texture.create_view(&TextureViewDescriptor {
-                        format: Some(TextureFormat::Rgba8Unorm),
-                        ..Default::default()
-                    })
-                });
-                let srgb_copy = (is_srgb && !has_unorm_view).then(|| {
-                    let pipeline = srgb_pipeline
-                        .get_or_insert_with(|| image_target::SrgbCopyPipeline::new(device));
-                    image_target::SrgbImageCopy::new(device, pipeline, image)
-                });
-                let view = srgb_copy
-                    .as_ref()
-                    .map(|copy| &copy.view)
-                    .unwrap_or_else(|| unorm_view.as_ref().unwrap_or(&image.texture_view));
-                let id = if let Some(previous) = previous {
-                    renderer.update_egui_texture_from_wgpu_texture(
-                        device,
-                        view,
-                        FilterMode::Linear,
-                        previous.id,
-                    );
-                    previous.id
-                } else {
-                    renderer.register_native_texture(device, view, FilterMode::Linear)
-                };
-                cache.image_textures.insert(
-                    *image_id,
-                    RegisteredImageTexture {
-                        id,
-                        source_view,
-                        srgb_copy,
-                    },
-                );
-                texture_ids.insert(*image_id, id);
-            } else if let Some(previous) = cache.image_textures.get(image_id) {
-                // Keep a previously registered image alive while its asset is temporarily unavailable.
-                texture_ids.insert(*image_id, previous.id);
-            }
-        }
-        cache.image_textures.retain(|image_id, texture| {
-            if requested.contains_key(image_id) {
-                true
-            } else {
-                renderer.free_texture(&texture.id);
-                false
-            }
-        });
+        let mut paint_jobs = state.context.tessellate(
+            std::mem::take(&mut packet.output.shapes),
+            packet.output.pixels_per_point,
+        );
+        cache.image_textures.prepare_frame(
+            renderer,
+            device,
+            &gpu_images,
+            srgb_pipeline,
+            &packet.requested_images,
+            &mut paint_jobs,
+        );
         if let Ok(mut ids) = state.image_texture_ids.lock() {
-            *ids = texture_ids;
+            cache.image_textures.write_ids(&mut ids);
         }
         for (id, deltas) in packet.output.textures_delta.set.drain() {
             for delta in deltas {
                 renderer.update_texture(device, &render_queue, id, &delta);
             }
         }
-        cache.paint_jobs = Some(state.context.tessellate(
-            std::mem::take(&mut packet.output.shapes),
-            packet.output.pixels_per_point,
-        ));
+        cache.paint_jobs = Some(paint_jobs);
         cache.pixels_per_point = packet.pixels_per_point;
     }
 
@@ -974,13 +922,9 @@ fn render_egui(
         return;
     };
     if let Some(pipeline) = srgb_pipeline.as_ref() {
-        for copy in cache
+        cache
             .image_textures
-            .values()
-            .filter_map(|image| image.srgb_copy.as_ref())
-        {
-            copy.update(render_context.command_encoder(), pipeline);
-        }
+            .update_visible_copies(render_context.command_encoder(), pipeline);
     }
     let screen = ScreenDescriptor {
         size_in_pixels,
@@ -1107,8 +1051,18 @@ mod image_texture_tests {
             egui::FullOutput::default()
         });
         assert_eq!(root.requested_images.len(), 1);
-        assert!(root.requested_images.contains_key(&shared.id()));
+        assert_eq!(
+            root.requested_images[&shared.id()].texture_id,
+            Some(egui::TextureId::User(0))
+        );
         assert_eq!(deferred.requested_images.len(), 2);
-        assert!(deferred.requested_images.contains_key(&deferred_only.id()));
+        assert_eq!(
+            deferred.requested_images[&shared.id()].texture_id,
+            Some(egui::TextureId::User(5))
+        );
+        assert_eq!(
+            deferred.requested_images[&deferred_only.id()].texture_id,
+            None
+        );
     }
 }

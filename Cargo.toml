@@ -1,6 +1,6 @@
 [package]
 name = "egui-bevy"
-version = "0.5.19"
+version = "0.5.20"
 edition = "2024"
 description = "Integration between egui and Bevy"
 repository = "https://github.com/rustbasic/egui-bevy"
