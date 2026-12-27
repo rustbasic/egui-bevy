@@ -131,6 +131,9 @@ pub(super) fn run_ui(
     mut primary_pointer: ResMut<EguiPointerState>,
     mut clipboard: ResMut<Clipboard>,
     mut windows: Query<&mut Window>,
+    #[cfg(target_os = "windows")] mut layered_targets: Query<
+        &mut super::transparent_viewport::LayeredTarget,
+    >,
     primary_window: Query<Entity, With<PrimaryWindow>>,
 ) {
     let primary = primary_window.single().ok();
@@ -453,11 +456,50 @@ pub(super) fn run_ui(
             },
         );
         let input = make_raw_input(ui, child_viewports);
+        #[cfg(target_os = "windows")]
+        let mut layered_target = layered_targets.get_mut(*entity).ok();
+        #[cfg(target_os = "windows")]
+        let (input, title, title_bar_height) = {
+            use super::transparent_viewport::TITLE_BAR_HEIGHT;
+
+            let title = layered_target
+                .as_ref()
+                .filter(|target| target.decorations)
+                .and_then(|_| windows.get(*entity).ok())
+                .map(|window| window.title.as_str());
+            let mut input = input;
+            let title_bar_height = if title.is_some() {
+                input
+                    .screen_rect
+                    .map_or(TITLE_BAR_HEIGHT, |rect| rect.height().min(TITLE_BAR_HEIGHT))
+            } else {
+                0.0
+            };
+            // Keep panels and floating windows below the title bar. Reset the inset when hidden.
+            input.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 {
+                top: title_bar_height,
+                ..Default::default()
+            }));
+            (input, title, title_bar_height)
+        };
         let mut pointer = EguiPointerState::default();
         let keyboard_capture = &mut ui.keyboard_capture;
         let packet =
             run_image_texture_frame(&context, &ui.image_texture_ids, ui.pixels_per_point, || {
                 context.run_ui(input, |ui| {
+                    #[cfg(target_os = "windows")]
+                    if let Some(title) = title {
+                        super::transparent_viewport::show_title_bar(
+                            &context,
+                            title,
+                            title_bar_height,
+                        );
+                    }
+                    #[cfg(target_os = "windows")]
+                    if let Some(target) = layered_target.as_deref_mut() {
+                        target.title_bar_height =
+                            (title_bar_height * context.pixels_per_point()).round() as u32;
+                    }
                     keyboard_capture.run(&context, || callback(ui));
                     // run_ui restores the parent viewport afterward.
                     pointer = EguiPointerState {

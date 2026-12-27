@@ -14,6 +14,36 @@ mod layered;
 #[cfg(target_os = "windows")]
 pub(super) use layered::LayeredTarget;
 
+#[cfg(target_os = "windows")]
+pub(super) const TITLE_BAR_HEIGHT: f32 = 28.0;
+
+#[cfg(target_os = "windows")]
+pub(super) fn show_title_bar(context: &egui::Context, title: &str, height: f32) {
+    let viewport = context.viewport_rect();
+    egui::Area::new(egui::Id::unique("egui-bevy-layered-title-bar"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(viewport.min)
+        .constrain_to(viewport)
+        .fade_in(false)
+        .show(context, |ui| {
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(viewport.width(), height), egui::Sense::hover());
+            // Fully transparent pixels do not receive mouse input on a layered window.
+            ui.painter()
+                .rect_filled(rect, 0.0, ui.visuals().window_fill().to_opaque());
+            let text_rect = rect.shrink2(egui::vec2(8.0_f32.min(rect.width() / 2.0), 0.0));
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(text_rect)
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                |ui| {
+                    ui.shrink_clip_rect(text_rect);
+                    ui.add(egui::Label::new(title).truncate().selectable(false));
+                },
+            );
+        });
+}
+
 #[derive(Resource, Clone, Default)]
 struct SurfaceInstance(Arc<Mutex<Option<RenderInstance>>>);
 
@@ -45,7 +75,7 @@ pub(super) fn configure_window(
     // Keep the window hidden until its presentation path is ready.
     window.visible = false;
     window.decorations = builder.decorations.unwrap_or(false);
-    window.resizable = builder.resizable.unwrap_or(window.resizable);
+    window.resizable = builder.resizable.unwrap_or(false);
     window.focused = builder.active.unwrap_or(window.focused);
     window.skip_taskbar = !builder.taskbar.unwrap_or(true);
     window.window_level = match builder.window_level.unwrap_or_default() {
@@ -128,12 +158,17 @@ fn resolve_transparency(
         if alpha_mode.is_none() {
             match layers.add(entity, handle.clone()) {
                 Ok(()) => {
-                    // The DIB represents the client area and replaces the swap chain.
-                    window.decorations = false;
+                    // UpdateLayeredWindow takes the entire window bitmap. Draw the requested
+                    // title bar inside it while keeping the OS frame disabled.
+                    let decorations = std::mem::replace(&mut window.decorations, false);
                     commands
                         .entity(entity)
                         .remove::<(RawHandleWrapper, PendingTransparentViewport)>()
-                        .insert(layered::LayeredTarget::new(pending.camera, pending.visible));
+                        .insert(layered::LayeredTarget::new(
+                            pending.camera,
+                            pending.visible,
+                            decorations,
+                        ));
                     info!("egui-bevy: using layered presentation for {}", window.title);
                     continue;
                 }
@@ -169,6 +204,42 @@ fn choose_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> Option<CompositeAlph
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn layered_decorations_toggle_the_drawn_title_bar() {
+        let mut world = World::new();
+        let camera = world.spawn_empty().id();
+        let window = world
+            .spawn((
+                Window {
+                    decorations: false,
+                    ..default()
+                },
+                LayeredTarget::new(camera, true, true),
+            ))
+            .id();
+        let ctx = egui::Context::default();
+        for decorations in [false, true] {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Decorations(decorations));
+            });
+            output.textures_delta.clear();
+            crate::viewport_commands::queue_viewport_commands(
+                &mut world.commands(),
+                &output.viewport_output,
+                1.0,
+                |_| Some(window),
+            );
+            world.flush();
+            assert_eq!(
+                world.get::<LayeredTarget>(window).unwrap().decorations,
+                decorations
+            );
+            assert!(!world.get::<Window>(window).unwrap().decorations);
+        }
+    }
 
     #[test]
     fn prefers_explicit_surface_alpha_and_detects_opaque_surfaces() {
