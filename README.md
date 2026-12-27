@@ -55,6 +55,8 @@ By default, each Bevy window gets an independent egui context and UI frame. The 
 
 The plugin automatically applies egui's cursor to each Bevy window. This includes resize cursors on `egui::Window` edges and corners and the text cursor over editable fields. When egui returns to its default icon, the plugin restores the application's cursor.
 
+Use `ctx.set_theme(egui::Theme::Light)`, `ctx.set_theme(egui::Theme::Dark)`, or `ctx.set_theme(egui::ThemePreference::System)` to change the egui theme. Widgets such as sliders and separators update with the active theme. System mode follows Bevy's window theme when the backend reports it, and shared Embedded and Deferred Viewports follow the root viewport's theme. Use `ctx.set_visuals_of()` to customize each palette. Try the **Theme** controls in the [multi-viewport example](examples/multi-viewport).
+
 Read `EguiWindowPointerInputs::get(window_entity)` after `EguiBevySet::RunUi` to receive the mouse buttons, mouse motion, wheel events, and touch events that egui did not capture in that window. A drag or touch that starts in the scene keeps receiving movement and release when it crosses an egui panel. Use `with_pointer_button_input_blocking(false)`, `with_scroll_input_blocking(false)`, or `with_touch_input_blocking(false)` to disable the corresponding filter.
 
 Read `EguiWindowKeyboardInputs::get(window_entity)` after the same set for filtered `ButtonInput<KeyCode>`. Use it for scene controls and shortcuts that should pause while egui has keyboard focus in that window. Losing window focus or giving egui keyboard focus releases held keys in this resource. Bevy's global keyboard state and raw `KeyboardInput` messages remain available.

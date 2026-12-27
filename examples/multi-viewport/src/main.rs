@@ -124,10 +124,12 @@ fn show_root_viewport(
 ) {
     egui::Window::new("Root Viewport").show(ctx, |ui| {
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            update_controls.show(ui);
-            ui.separator();
-        }
+        update_controls.show(ui);
+        ui.horizontal(|ui| {
+            ui.label("Theme");
+            egui::widgets::global_theme_preference_buttons(ui);
+        });
+        ui.separator();
         show_viewport_contents(
             ui,
             egui::Id::unique("primary_text_edit"),
@@ -242,9 +244,12 @@ fn show_inspector_contents(ui: &mut egui::Ui, text: &Arc<Mutex<String>>) {
 }
 
 fn show_green_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    ui.add(egui::Button::new(
-        egui::RichText::new(label).color(egui::Color32::from_rgb(128, 255, 0)),
-    ))
+    let color = if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(128, 255, 0)
+    } else {
+        egui::Color32::from_rgb(30, 92, 0)
+    };
+    ui.add(egui::Button::new(egui::RichText::new(label).color(color)))
 }
 
 fn show_deferred_viewport_button(ui: &mut egui::Ui, open: &mut bool) {

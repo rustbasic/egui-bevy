@@ -553,6 +553,8 @@ struct UiState {
     last_mouse_cursor: Option<egui::Pos2>,
     image_texture_ids: ImageTextureIds,
     focused: bool,
+    window_theme: Option<bevy::window::WindowTheme>,
+    system_theme: Option<egui::Theme>,
     keyboard_capture: keyboard::KeyboardCapture,
     active_touches: BTreeSet<u64>,
     pointer_touch_id: Option<u64>,
@@ -696,6 +698,7 @@ impl Plugin for EguiBevyPlugin {
             Update,
             (
                 input::collect_input,
+                ui::sync_window_themes,
                 ui::run_ui,
                 ui::run_camera_ui,
                 pointer::route_window_pointer_input,
@@ -705,6 +708,7 @@ impl Plugin for EguiBevyPlugin {
                 .chain()
                 .in_set(EguiBevySet::RunUi),
         );
+        app.add_message::<bevy::window::WindowThemeChanged>();
         app.add_systems(
             PreUpdate,
             input::block_pre_update_input.after(bevy::input::InputSystems),

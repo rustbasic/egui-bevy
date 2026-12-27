@@ -2,6 +2,7 @@
 
 ## [0.5.20]
 
+- Apply Light and Dark theme changes to egui widgets, including sliders and separators, in the same frame. System mode follows the theme reported by Bevy, and shared Embedded and Deferred Viewports follow the root viewport's theme. The [multi-viewport example](examples/multi-viewport) exposes all three modes.
 - Keep unused Bevy image registrations for up to 10 seconds per renderer. When an image returns to view within that window, `request_image_texture()` can reuse its existing `TextureId`. The idle cache evicts the oldest unused registrations first above 256 entries or an estimated 64 MiB.
 - Run sRGB fallback copies only for images egui draws, so keeping an image registered while it is offscreen adds no copy work.
 

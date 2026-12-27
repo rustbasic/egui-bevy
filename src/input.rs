@@ -204,6 +204,8 @@ pub(super) fn collect_input(
                 last_mouse_cursor: None,
                 image_texture_ids: Default::default(),
                 focused: *focused,
+                window_theme: None,
+                system_theme: None,
                 keyboard_capture: Default::default(),
                 active_touches: BTreeSet::new(),
                 pointer_touch_id: None,
