@@ -3,7 +3,7 @@ use bevy::{
     app::{App, Plugin, PluginGroupBuilder},
     camera::NormalizedRenderTarget,
     clipboard::Clipboard,
-    core_pipeline::{Core2d, Core2dSystems, Core3d, Core3dSystems},
+    core_pipeline::{Core2d, Core2dSystems, Core3d, Core3dSystems, upscaling::upscaling},
     ecs::entity::ContainsEntity,
     prelude::*,
     render::{
@@ -724,8 +724,19 @@ impl Plugin for EguiBevyPlugin {
         render_app.add_systems(RenderStartup, windows_gl::configure_render_executors);
         #[cfg(target_arch = "wasm32")]
         web_input::install();
-        render_app.add_systems(Core2d, render_egui.after(Core2dSystems::PostProcess));
-        render_app.add_systems(Core3d, render_egui.after(Core3dSystems::PostProcess));
+        // Upscaling writes the camera image to the same output that egui overlays.
+        render_app.add_systems(
+            Core2d,
+            render_egui
+                .after(Core2dSystems::PostProcess)
+                .after(upscaling),
+        );
+        render_app.add_systems(
+            Core3d,
+            render_egui
+                .after(Core3dSystems::PostProcess)
+                .after(upscaling),
+        );
 
         #[cfg(not(target_arch = "wasm32"))]
         transparent_viewport::install(app);
@@ -1015,6 +1026,52 @@ fn render_egui(
     if let Some(packet) = packet.as_mut() {
         for id in packet.output.textures_delta.free.drain() {
             renderer.free_texture(&id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod render_order_tests {
+    use super::*;
+    use bevy::{
+        app::SubApp,
+        ecs::schedule::{IntoSystemSet, NodeId, ScheduleLabel},
+    };
+
+    #[test]
+    fn egui_draws_after_upscaling_in_both_camera_schedules() {
+        let mut render_app = SubApp::new();
+        render_app
+            .add_schedule(Core2d::base_schedule())
+            .add_schedule(Core3d::base_schedule())
+            .add_systems(Core2d, upscaling.after(Core2dSystems::PostProcess))
+            .add_systems(Core3d, upscaling.after(Core3dSystems::PostProcess));
+        let mut app = App::new();
+        app.insert_sub_app(RenderApp, render_app);
+        app.add_plugins(EguiBevyPlugin::new(|_| {}));
+
+        let world = app.sub_app_mut(RenderApp).world_mut();
+        for label in [Core2d.intern(), Core3d.intern()] {
+            world.schedule_scope(label, |world, schedule| {
+                schedule.initialize(world).unwrap();
+                let graph = schedule.graph();
+                let upscale = graph
+                    .system_sets
+                    .get_key(upscaling.into_system_set().intern())
+                    .unwrap();
+                let overlay = *graph
+                    .systems_in_set(render_egui.into_system_set().intern())
+                    .unwrap()
+                    .first()
+                    .unwrap();
+                assert!(
+                    graph
+                        .dependency()
+                        .graph()
+                        .contains_edge(NodeId::Set(upscale), NodeId::System(overlay)),
+                    "egui must draw after upscaling in {label:?}"
+                );
+            });
         }
     }
 }
