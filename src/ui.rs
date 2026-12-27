@@ -16,7 +16,7 @@ use bevy::window::WindowRef;
 use bevy::{
     clipboard::Clipboard,
     prelude::*,
-    window::{PrimaryWindow, Window},
+    window::{PrimaryWindow, Window, WindowTheme, WindowThemeChanged},
 };
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{
@@ -45,11 +45,56 @@ fn make_raw_input(
     egui::RawInput {
         viewport_id: ui.viewport_id,
         focused: ui.focused,
+        system_theme: ui.system_theme,
         viewports,
         screen_rect: screen_rect(ui.size_in_pixels, ui.pixels_per_point),
         events: std::mem::take(&mut ui.events),
         ..Default::default()
     }
+}
+
+pub(super) fn sync_window_themes(
+    mut states: ResMut<UiStates>,
+    windows: Query<&Window>,
+    mut theme_changes: MessageReader<WindowThemeChanged>,
+) {
+    let to_egui = |theme| match theme {
+        WindowTheme::Light => egui::Theme::Light,
+        WindowTheme::Dark => egui::Theme::Dark,
+    };
+    for (&entity, ui) in &mut states.windows {
+        let window_theme = windows
+            .get(entity)
+            .ok()
+            .and_then(|window| window.window_theme);
+        if ui.window_theme != window_theme {
+            ui.window_theme = window_theme;
+            ui.system_theme = window_theme.map(to_egui);
+        }
+    }
+    // Bevy reports system changes separately from the window component's theme setting.
+    for change in theme_changes.read() {
+        if let Some(ui) = states.windows.get_mut(&change.window) {
+            ui.system_theme = Some(to_egui(change.theme));
+        }
+    }
+}
+
+fn run_egui_pass(
+    context: &egui::Context,
+    input: egui::RawInput,
+    mut draw: impl FnMut(&egui::Context),
+) -> egui::FullOutput {
+    context.run_pass(input, |ctx| {
+        let previous_theme = ctx.theme();
+        let was_dark = ctx.global_style().visuals.dark_mode;
+        draw(ctx);
+        if ctx.theme() != previous_theme || ctx.global_style().visuals.dark_mode != was_dark {
+            // Existing Uis still hold the previous style. Rebuild them with the new palette.
+            ctx.request_discard("egui-bevy theme changed");
+            ctx.request_repaint();
+        }
+    })
 }
 
 fn update_texture_snapshot(
@@ -163,8 +208,8 @@ pub(super) fn run_ui(
                 &ui.image_texture_ids,
                 ui.pixels_per_point,
                 || {
-                    ui.context.run_ui(input, |root| {
-                        ui.keyboard_capture.run(&ui.context, || (ui.ui)(root));
+                    run_egui_pass(&ui.context, input, |ctx| {
+                        ui.keyboard_capture.run(ctx, || (ui.ui)(ctx));
                     })
                 },
             );
@@ -245,6 +290,7 @@ pub(super) fn run_ui(
     let root_texture_ids = root_ui.image_texture_ids.clone();
     let root_scale = root_ui.pixels_per_point;
     let root_id = root_ui.viewport_id;
+    let root_theme = root_ui.system_theme;
     let mut viewports = egui::ViewportIdMap::default();
 
     for (entity, ui) in &states.windows {
@@ -265,10 +311,8 @@ pub(super) fn run_ui(
         .expect("root window exists");
     let root_input = make_raw_input(root_ui, viewports);
     let root_packet = run_image_texture_frame(&context, &root_texture_ids, root_scale, || {
-        context.run_ui(root_input, |root| {
-            root_ui
-                .keyboard_capture
-                .run(&context, || (root_ui.ui)(root));
+        run_egui_pass(&context, root_input, |ctx| {
+            root_ui.keyboard_capture.run(ctx, || (root_ui.ui)(ctx));
         })
     });
     let root_pointer = EguiPointerState {
@@ -481,7 +525,9 @@ pub(super) fn run_ui(
                 ..Default::default()
             },
         );
-        let input = make_raw_input(ui, child_viewports);
+        let mut input = make_raw_input(ui, child_viewports);
+        // A shared context uses the root window's system theme in every viewport pass.
+        input.system_theme = root_theme;
         #[cfg(target_os = "windows")]
         let mut layered_target = layered_targets.get_mut(*entity).ok();
         #[cfg(not(target_arch = "wasm32"))]
@@ -551,7 +597,7 @@ pub(super) fn run_ui(
         let viewport_id = ui.viewport_id;
         let packet =
             run_image_texture_frame(&context, &ui.image_texture_ids, ui.pixels_per_point, || {
-                context.run_ui(input, |ui| {
+                run_egui_pass(&context, input, |ctx| {
                     #[cfg(not(target_arch = "wasm32"))]
                     let title_actions_width = title.map_or(0.0, |title| {
                         viewport_chrome::show_native_title_bar(
@@ -572,17 +618,19 @@ pub(super) fn run_ui(
                         target.title_bar_actions_width =
                             (title_actions_width * context.pixels_per_point()).ceil() as u32;
                     }
-                    keyboard_capture.run(&context, || callback(ui));
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if let Some((resizable, native_resize)) = native_frame {
-                        viewport_chrome::show_native_frame(
-                            ui,
-                            viewport_id,
-                            resizable,
-                            native_resize,
-                        );
-                    }
-                    // run_ui restores the parent viewport afterward.
+                    ctx.root_ui(|ui| {
+                        keyboard_capture.run(ctx, || callback(ui));
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some((resizable, native_resize)) = native_frame {
+                            viewport_chrome::show_native_frame(
+                                ui,
+                                viewport_id,
+                                resizable,
+                                native_resize,
+                            );
+                        }
+                    });
+                    // run_pass restores the parent viewport afterward.
                     pointer = EguiPointerState {
                         pointer_over_egui: context.is_pointer_over_egui(),
                         is_using_pointer: context.egui_is_using_pointer(),
@@ -649,7 +697,14 @@ pub(super) fn run_ui(
 pub(super) fn run_camera_ui(
     mut cameras: Query<(Entity, &Camera, &mut EguiCameraUi)>,
     mut camera_render_states: ResMut<CameraRenderStates>,
+    states: Res<UiStates>,
+    primary_window: Query<Entity, With<PrimaryWindow>>,
 ) {
+    let system_theme = primary_window
+        .single()
+        .ok()
+        .and_then(|entity| states.windows.get(&entity))
+        .and_then(|ui| ui.system_theme);
     let mut render_states = BTreeMap::new();
     for (entity, camera, mut camera_ui) in &mut cameras {
         let Some(size) = camera.physical_viewport_size() else {
@@ -669,6 +724,7 @@ pub(super) fn run_camera_ui(
         );
         let input = egui::RawInput {
             viewport_id: egui::ViewportId::ROOT,
+            system_theme,
             viewports,
             screen_rect: screen_rect(size.to_array(), scale),
             events: camera_ui.input.take_events(),
@@ -678,7 +734,7 @@ pub(super) fn run_camera_ui(
             &camera_ui.context,
             &camera_ui.image_texture_ids,
             scale,
-            || camera_ui.context.run_ui(input, |ctx| (camera_ui.ui)(ctx)),
+            || run_egui_pass(&camera_ui.context, input, |ctx| (camera_ui.ui)(ctx)),
         );
         update_texture_snapshot(
             &mut camera_ui.texture_snapshot,
@@ -720,7 +776,144 @@ pub(super) fn cleanup_auto_viewport_cameras(
 
 #[cfg(test)]
 mod tests {
-    use super::screen_rect;
+    use super::{run_egui_pass, screen_rect};
+
+    #[test]
+    fn changing_the_theme_updates_root_slider_and_separator_in_the_same_frame() {
+        let context = egui::Context::default();
+        let slider_light = egui::Color32::from_rgb(180, 200, 210);
+        let separator_light = egui::Color32::from_rgb(120, 130, 140);
+        let slider_dark = egui::Color32::from_rgb(17, 25, 32);
+        let separator_dark = egui::Color32::from_rgb(38, 41, 44);
+        for (theme, slider, separator) in [
+            (egui::Theme::Light, slider_light, separator_light),
+            (egui::Theme::Dark, slider_dark, separator_dark),
+        ] {
+            context.style_mut_of(theme, |style| {
+                style.visuals.widgets.inactive.bg_fill = slider;
+                style.visuals.widgets.noninteractive.bg_stroke.color = separator;
+            });
+        }
+        context.set_theme(egui::Theme::Dark);
+
+        for (theme, slider_color, separator_color) in [
+            (egui::Theme::Light, slider_light, separator_light),
+            (egui::Theme::Dark, slider_dark, separator_dark),
+        ] {
+            let mut value = 0.5;
+            let output = run_egui_pass(&context, egui::RawInput::default(), |ctx| {
+                ctx.set_theme(theme);
+                ctx.root_ui(|ui| {
+                    ui.add(egui::Slider::new(&mut value, 0.0..=1.0).show_value(false));
+                    ui.separator();
+                });
+            });
+            let has_slider = output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == slider_color)
+            });
+            let has_separator = output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == separator_color)
+            });
+            output.drop_without_applying_deltas();
+            assert!(
+                has_slider && has_separator,
+                "expected the {theme:?} widget palette"
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn shared_viewports_follow_root_system_theme_and_respect_explicit_override() {
+        use super::*;
+        use bevy::{
+            input::{InputPlugin, touch::TouchInput},
+            window::{CursorLeft, CursorMoved, Ime},
+        };
+
+        let context = egui::Context::default();
+        context.set_embed_viewports(false);
+        context.set_theme(egui::ThemePreference::System);
+        let child_id = egui::ViewportId::from_hash_of("theme child");
+        let observed = Arc::new(Mutex::new(HashMap::new()));
+        let root_observed = observed.clone();
+        let callback = Arc::new(move |ctx: &egui::Context| {
+            root_observed
+                .lock()
+                .unwrap()
+                .insert(ctx.viewport_id(), ctx.theme());
+            let child_observed = root_observed.clone();
+            ctx.show_viewport_deferred(child_id, egui::ViewportBuilder::default(), move |ui, _| {
+                child_observed
+                    .lock()
+                    .unwrap()
+                    .insert(ui.ctx().viewport_id(), ui.ctx().theme());
+            });
+        });
+        let mut app = App::new();
+        app.add_plugins(InputPlugin)
+            .add_message::<CursorMoved>()
+            .add_message::<CursorLeft>()
+            .add_message::<Ime>()
+            .add_message::<TouchInput>()
+            .add_message::<WindowThemeChanged>()
+            .init_resource::<Clipboard>()
+            .init_resource::<EguiPointerState>()
+            .init_resource::<EguiWindowPointerStates>()
+            .init_resource::<RenderStates>()
+            .insert_resource(UiStates {
+                callback: Some(callback),
+                shared_viewports: true,
+                shared_context: Some(context.clone()),
+                ..Default::default()
+            })
+            .add_systems(
+                Update,
+                (crate::input::collect_input, sync_window_themes, run_ui).chain(),
+            );
+        let root = app
+            .world_mut()
+            .spawn((
+                Window {
+                    window_theme: Some(WindowTheme::Light),
+                    ..Default::default()
+                },
+                PrimaryWindow,
+            ))
+            .id();
+        app.world_mut().spawn((
+            Window {
+                window_theme: Some(WindowTheme::Dark),
+                ..Default::default()
+            },
+            EguiViewport(child_id),
+        ));
+
+        let check = |app: &mut App, expected| {
+            app.update();
+            for render in app.world().resource::<RenderStates>().0.values() {
+                if let Some(packet) = render.pending_frame.lock().unwrap().take() {
+                    packet.output.drop_without_applying_deltas();
+                }
+            }
+            let observed = observed.lock().unwrap();
+            assert_eq!(observed.get(&egui::ViewportId::ROOT), Some(&expected));
+            assert_eq!(observed.get(&child_id), Some(&expected));
+        };
+        check(&mut app, egui::Theme::Light);
+        app.world_mut().write_message(WindowThemeChanged {
+            window: root,
+            theme: WindowTheme::Dark,
+        });
+        for (preference, expected) in [
+            (egui::ThemePreference::System, egui::Theme::Dark),
+            (egui::ThemePreference::Light, egui::Theme::Light),
+            (egui::ThemePreference::System, egui::Theme::Dark),
+        ] {
+            context.set_theme(preference);
+            check(&mut app, expected);
+        }
+    }
 
     #[test]
     fn pressing_an_embedded_menu_raises_its_parent_window() {
