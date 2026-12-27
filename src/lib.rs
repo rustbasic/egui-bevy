@@ -406,9 +406,10 @@ pub enum ViewportDisplayMode {
 /// viewports are always embedded because separate native windows are unavailable.
 /// For a library-created native window, use `ViewportBuilder::with_transparent(true)` to
 /// opt into per-pixel alpha compositing. On Windows, surfaces without an alpha mode use a
-/// layered window fed by the viewport camera and its egui overlay.
-/// Native Bevy windows handle `ViewportCommand::Title`, `InnerSize`, `OuterPosition`,
-/// `Minimized`, `Maximized`, and `Focus`, subject to window manager support.
+/// layered window fed by the viewport camera and its egui overlay. With decorations enabled,
+/// egui-bevy draws a title bar on the layered window and hands dragging to the window manager.
+/// Native Bevy windows handle `ViewportCommand::Title`, `Decorations`, `Resizable`, `InnerSize`,
+/// `OuterPosition`, `Minimized`, `Maximized`, and `Focus`, subject to window manager support.
 pub fn show_viewport_deferred_with_mode(
     context: &egui::Context,
     viewport_id: egui::ViewportId,

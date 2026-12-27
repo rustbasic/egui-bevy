@@ -22,17 +22,25 @@ use std::{
     sync::{Arc, Mutex},
 };
 use windows_sys::Win32::{
-    Foundation::{GetLastError, HWND, POINT, RECT, SIZE, SetLastError},
+    Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, SetLastError, WPARAM},
     Graphics::Gdi::{
         AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
         CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, HBITMAP, HDC,
-        HGDIOBJ, RGBQUAD, SelectObject,
+        HGDIOBJ, RGBQUAD, ScreenToClient, SelectObject,
     },
-    UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, IsIconic, SetWindowLongPtrW, ULW_ALPHA,
-        UpdateLayeredWindow, WS_EX_LAYERED,
+    UI::{
+        HiDpi::GetDpiForWindow,
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        WindowsAndMessaging::{
+            GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT,
+            HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+            IsIconic, IsZoomed, SetWindowLongPtrW, ULW_ALPHA, UpdateLayeredWindow, WM_NCDESTROY,
+            WM_NCHITTEST, WS_EX_LAYERED, WS_THICKFRAME,
+        },
     },
 };
+
+const WINDOW_FRAME_SUBCLASS_ID: usize = 1;
 
 #[derive(Default)]
 pub(super) struct LayeredWindows(BTreeMap<Entity, LayeredWindow>);
@@ -47,6 +55,8 @@ impl LayeredWindows {
 #[derive(Component)]
 pub(crate) struct LayeredTarget {
     camera: Entity,
+    pub(crate) decorations: bool,
+    pub(crate) title_bar_height: u32,
     visible_after_first_frame: Option<bool>,
     size: UVec2,
     was_minimized: bool,
@@ -55,9 +65,11 @@ pub(crate) struct LayeredTarget {
 }
 
 impl LayeredTarget {
-    pub(super) fn new(camera: Entity, visible: bool) -> Self {
+    pub(crate) fn new(camera: Entity, visible: bool, decorations: bool) -> Self {
         Self {
             camera,
+            decorations,
+            title_bar_height: 0,
             visible_after_first_frame: Some(visible),
             size: UVec2::ZERO,
             was_minimized: false,
@@ -273,6 +285,10 @@ fn present(
             match layer.present(target.size, &pixels) {
                 Ok(()) => {
                     layer.present_failed = false;
+                    layer.update_frame_hit_test(
+                        target.title_bar_height.min(target.size.y),
+                        window.resizable,
+                    );
                     if let Some(visible) = target.visible_after_first_frame.take() {
                         window.visible = visible;
                     }
@@ -294,6 +310,7 @@ struct LayeredWindow {
     hwnd: HWND,
     bitmap: Option<Bitmap>,
     present_failed: bool,
+    hit_test_title_height: Option<u32>,
 }
 
 impl LayeredWindow {
@@ -311,7 +328,35 @@ impl LayeredWindow {
             hwnd,
             bitmap: None,
             present_failed: false,
+            hit_test_title_height: None,
         })
+    }
+
+    fn update_frame_hit_test(&mut self, title_height: u32, resizable: bool) {
+        let hit_test_title_height = (title_height > 0 || resizable).then_some(title_height);
+        if self.hit_test_title_height == hit_test_title_height {
+            return;
+        }
+        self.hit_test_title_height = hit_test_title_height;
+        // Reinstalling on the HWND's thread also updates the title height in client pixels.
+        let updated = unsafe {
+            match hit_test_title_height {
+                Some(height) => SetWindowSubclass(
+                    self.hwnd,
+                    Some(window_frame_proc),
+                    WINDOW_FRAME_SUBCLASS_ID,
+                    height as usize,
+                ),
+                None => RemoveWindowSubclass(
+                    self.hwnd,
+                    Some(window_frame_proc),
+                    WINDOW_FRAME_SUBCLASS_ID,
+                ),
+            }
+        };
+        if updated == 0 {
+            warn!("egui-bevy: could not update layered window frame hit testing");
+        }
     }
 
     fn is_minimized(&self) -> bool {
@@ -323,18 +368,9 @@ impl LayeredWindow {
         if self.is_minimized() {
             return None;
         }
-        let mut rect = RECT {
-            left: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-        };
         // Query the HWND directly so an intermediate minimized Bevy resolution cannot
         // resize both the bitmap and egui after a restore.
-        if unsafe { GetClientRect(self.hwnd, &mut rect) } == 0 {
-            return None;
-        }
-        Some(UVec2::new(rect.right as u32, rect.bottom as u32))
+        client_rect(self.hwnd).map(|rect| UVec2::new(rect.right as u32, rect.bottom as u32))
     }
 
     fn present(&mut self, size: UVec2, rgba: &[u8]) -> io::Result<()> {
@@ -362,6 +398,10 @@ impl LayeredWindow {
             .zip(rgba.chunks_exact(stride))
         {
             write_bgra_row(output, &input[..row_bytes]);
+        }
+        let border = resize_border_width(self.hwnd).min(size.min_element() / 2);
+        if border > 0 {
+            paint_resize_border(bgra, size, border);
         }
         let dimensions = SIZE {
             cx: size.x as i32,
@@ -393,6 +433,115 @@ impl LayeredWindow {
             return Err(io::Error::last_os_error());
         }
         Ok(())
+    }
+}
+
+impl Drop for LayeredWindow {
+    fn drop(&mut self) {
+        // Remove our callback before the retained window handle is released.
+        unsafe {
+            RemoveWindowSubclass(self.hwnd, Some(window_frame_proc), WINDOW_FRAME_SUBCLASS_ID)
+        };
+    }
+}
+
+unsafe extern "system" fn window_frame_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    subclass_id: usize,
+    title_bar_height: usize,
+) -> LRESULT {
+    if message == WM_NCDESTROY {
+        unsafe { RemoveWindowSubclass(hwnd, Some(window_frame_proc), subclass_id) };
+    }
+    let hit = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+    if message == WM_NCHITTEST && hit == HTCLIENT as LRESULT {
+        // WM_NCHITTEST packs signed screen coordinates, including negative monitor positions.
+        let mut point = POINT {
+            x: lparam as i16 as i32,
+            y: (lparam >> 16) as i16 as i32,
+        };
+        if unsafe { ScreenToClient(hwnd, &mut point) } != 0 {
+            if let Some(rect) = client_rect(hwnd)
+                && let Some(edge) = resize_hit_test(point, rect, resize_border_width(hwnd))
+            {
+                return edge as LRESULT;
+            }
+            // Keep the window movable by its caption between the resize edges.
+            if point.y >= 0 && (point.y as usize) < title_bar_height {
+                return HTCAPTION as LRESULT;
+            }
+        }
+    }
+    hit
+}
+
+fn client_rect(hwnd: HWND) -> Option<RECT> {
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    (unsafe { GetClientRect(hwnd, &mut rect) } != 0).then_some(rect)
+}
+
+fn resize_border_width(hwnd: HWND) -> u32 {
+    // Read the current native style so a runtime Resizable command also updates hit testing.
+    if unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32 & WS_THICKFRAME == 0
+        || unsafe { IsZoomed(hwnd) } != 0
+    {
+        return 0;
+    }
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    if dpi == 0 { 6 } else { (6 * dpi).div_ceil(96) }
+}
+
+fn resize_hit_test(point: POINT, rect: RECT, border: u32) -> Option<u32> {
+    let border = (border as i32).min(rect.right.min(rect.bottom) / 2);
+    if border <= 0 || !(0..rect.right).contains(&point.x) || !(0..rect.bottom).contains(&point.y) {
+        return None;
+    }
+    let left = point.x < border;
+    let right = point.x >= rect.right - border;
+    let top = point.y < border;
+    let bottom = point.y >= rect.bottom - border;
+    match (left, right, top, bottom) {
+        (true, _, true, _) => Some(HTTOPLEFT),
+        (_, true, true, _) => Some(HTTOPRIGHT),
+        (true, _, _, true) => Some(HTBOTTOMLEFT),
+        (_, true, _, true) => Some(HTBOTTOMRIGHT),
+        (true, _, _, _) => Some(HTLEFT),
+        (_, true, _, _) => Some(HTRIGHT),
+        (_, _, true, _) => Some(HTTOP),
+        (_, _, _, true) => Some(HTBOTTOM),
+        _ => None,
+    }
+}
+
+fn paint_resize_border(bgra: &mut [u8], size: UVec2, border: u32) {
+    // Zero-alpha pixels pass mouse input through. Composite a translucent stroke into the DIB.
+    let tint = |pixels: &mut [u8]| {
+        for pixel in pixels.chunks_exact_mut(4) {
+            const ALPHA: u16 = 96;
+            const GRAY: u16 = 128 * ALPHA / 255;
+            for channel in &mut pixel[..3] {
+                *channel = (GRAY + u16::from(*channel) * (255 - ALPHA) / 255) as u8;
+            }
+            pixel[3] = (ALPHA + u16::from(pixel[3]) * (255 - ALPHA) / 255) as u8;
+        }
+    };
+    let row_bytes = size.x as usize * 4;
+    let edge_bytes = border as usize * 4;
+    for (y, row) in bgra.chunks_exact_mut(row_bytes).enumerate() {
+        if y < border as usize || y >= (size.y - border) as usize {
+            tint(row);
+        } else {
+            tint(&mut row[..edge_bytes]);
+            tint(&mut row[row_bytes - edge_bytes..]);
+        }
     }
 }
 
@@ -535,6 +684,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn layered_resize_edges_match_the_painted_border() {
+        let size = UVec2::new(12, 10);
+        let mut pixels = vec![0; (size.x * size.y * 4) as usize];
+        let rect = RECT {
+            left: 0,
+            top: 0,
+            right: size.x as i32,
+            bottom: size.y as i32,
+        };
+        paint_resize_border(&mut pixels, size, 2);
+
+        for (x, y, edge) in [
+            (1, 1, Some(HTTOPLEFT)),
+            (6, 1, Some(HTTOP)),
+            (10, 1, Some(HTTOPRIGHT)),
+            (1, 5, Some(HTLEFT)),
+            (6, 5, None),
+            (10, 5, Some(HTRIGHT)),
+            (1, 8, Some(HTBOTTOMLEFT)),
+            (6, 8, Some(HTBOTTOM)),
+            (10, 8, Some(HTBOTTOMRIGHT)),
+        ] {
+            assert_eq!(resize_hit_test(POINT { x, y }, rect, 2), edge);
+            let alpha = pixels[((y as u32 * size.x + x as u32) * 4 + 3) as usize];
+            assert_eq!(alpha != 0, edge.is_some());
+        }
+        assert_eq!(resize_hit_test(POINT { x: 1, y: 1 }, rect, 0), None);
+    }
+
+    #[test]
     fn layered_pixels_use_premultiplied_bgra() {
         let mut output = [0; 12];
         write_bgra_row(
@@ -546,7 +725,7 @@ mod tests {
 
     #[test]
     fn restore_preserves_the_client_size_and_later_resizes_work() {
-        let mut target = LayeredTarget::new(Entity::PLACEHOLDER, true);
+        let mut target = LayeredTarget::new(Entity::PLACEHOLDER, true, false);
         let original = UVec2::new(420, 340);
         let minimized = UVec2::new(160, 28);
         let resized = UVec2::new(640, 480);
@@ -578,7 +757,7 @@ mod tests {
 
     #[test]
     fn resize_and_minimize_pause_readback_until_the_old_copy_finishes() {
-        let mut target = LayeredTarget::new(Entity::PLACEHOLDER, true);
+        let mut target = LayeredTarget::new(Entity::PLACEHOLDER, true, false);
         let original = UVec2::new(420, 340);
         let resized = UVec2::new(640, 480);
         let state = Arc::new(Mutex::new(ReadbackState {

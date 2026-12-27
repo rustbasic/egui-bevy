@@ -157,7 +157,8 @@ fn show_root_viewport(
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let id = egui::Id::from(transparent_viewport()).with("open");
+            let viewport = transparent_viewport();
+            let id = egui::Id::from(viewport).with("open");
             let open = ctx
                 .data(|data| data.get_temp::<bool>(id))
                 .unwrap_or_default();
@@ -169,8 +170,35 @@ fn show_root_viewport(
             if show_green_button(ui, label).clicked() {
                 ctx.data_mut(|data| data.insert_temp(id, !open));
             }
-            if open && ui.button("Restore Transparent Preview").clicked() {
-                restore_native_viewport(ctx, transparent_viewport());
+            if open {
+                let decorations_id = egui::Id::from(viewport).with("decorations");
+                let mut decorations = ctx
+                    .data(|data| data.get_temp::<bool>(decorations_id))
+                    .unwrap_or(true);
+                if ui
+                    .checkbox(&mut decorations, "Transparent Preview title bar")
+                    .changed()
+                {
+                    ctx.data_mut(|data| data.insert_temp(decorations_id, decorations));
+                    ctx.send_viewport_cmd_to(
+                        viewport,
+                        egui::ViewportCommand::Decorations(decorations),
+                    );
+                }
+                let resizable_id = egui::Id::from(viewport).with("resizable");
+                let mut resizable = ctx
+                    .data(|data| data.get_temp::<bool>(resizable_id))
+                    .unwrap_or(true);
+                if ui
+                    .checkbox(&mut resizable, "Transparent Preview resizable")
+                    .changed()
+                {
+                    ctx.data_mut(|data| data.insert_temp(resizable_id, resizable));
+                    ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Resizable(resizable));
+                }
+                if ui.button("Restore Transparent Preview").clicked() {
+                    restore_native_viewport(ctx, viewport);
+                }
             }
         }
     });
@@ -484,6 +512,12 @@ fn show_transparent_preview(context: &egui::Context) {
         return;
     }
     const TITLE: &str = "Transparent Preview";
+    let decorations = context
+        .data(|data| data.get_temp::<bool>(egui::Id::from(viewport).with("decorations")))
+        .unwrap_or(true);
+    let resizable = context
+        .data(|data| data.get_temp::<bool>(egui::Id::from(viewport).with("resizable")))
+        .unwrap_or(true);
     show_viewport_deferred_with_mode(
         context,
         viewport,
@@ -491,11 +525,12 @@ fn show_transparent_preview(context: &egui::Context) {
             .with_title(TITLE)
             .with_inner_size([420.0, 340.0])
             .with_transparent(true)
-            .with_decorations(false)
+            .with_decorations(decorations)
+            .with_resizable(resizable)
             .with_always_on_top(),
         ViewportDisplayMode::Deferred,
         move |ui, _| {
-            egui::Window::new(TITLE).show(ui.ctx(), |ui| {
+            egui::Window::new("Preview controls").show(ui.ctx(), |ui| {
                 if ui.button("Close preview").clicked() {
                     ui.ctx().data_mut(|data| data.insert_temp(open_id, false));
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);

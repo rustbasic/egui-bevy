@@ -1,6 +1,6 @@
 [package]
 name = "egui-bevy"
-version = "0.5.17"
+version = "0.5.18"
 edition = "2024"
 description = "Integration between egui and Bevy"
 repository = "https://github.com/rustbasic/egui-bevy"
@@ -29,7 +29,7 @@ egui_system_font_provider = "0.38.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 raw-window-handle = "0.6"
-windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"

@@ -21,6 +21,8 @@ pub(super) fn queue_viewport_commands(
                 matches!(
                     command,
                     ViewportCommand::Title(_)
+                        | ViewportCommand::Decorations(_)
+                        | ViewportCommand::Resizable(_)
                         | ViewportCommand::InnerSize(_)
                         | ViewportCommand::OuterPosition(_)
                         | ViewportCommand::Minimized(_)
@@ -36,12 +38,25 @@ pub(super) fn queue_viewport_commands(
 
         // A native viewport may have been created with deferred commands this frame.
         commands.queue(move |world: &mut World| {
-            let Some(mut window) = world.get_mut::<Window>(entity) else {
+            let Ok(mut entity) = world.get_entity_mut(entity) else {
                 return;
             };
             for command in updates {
+                #[cfg(target_os = "windows")]
+                if let ViewportCommand::Decorations(decorations) = command
+                    && let Some(mut target) =
+                        entity.get_mut::<super::transparent_viewport::LayeredTarget>()
+                {
+                    target.decorations = decorations;
+                    continue;
+                }
+                let Some(mut window) = entity.get_mut::<Window>() else {
+                    return;
+                };
                 match command {
                     ViewportCommand::Title(title) => window.title = title,
+                    ViewportCommand::Decorations(decorations) => window.decorations = decorations,
+                    ViewportCommand::Resizable(resizable) => window.resizable = resizable,
                     ViewportCommand::InnerSize(size) => {
                         // egui points include its zoom; Bevy logical pixels already account for DPI.
                         let size = size * zoom_factor;
@@ -111,6 +126,8 @@ mod tests {
             );
             ui.ctx()
                 .send_viewport_cmd_to(child_id, ViewportCommand::Maximized(true));
+            ui.ctx()
+                .send_viewport_cmd_to(child_id, ViewportCommand::Resizable(false));
         });
         let mut input = egui::RawInput {
             viewport_id: child_id,
@@ -154,6 +171,7 @@ mod tests {
 
         let mut inspector = world.get_mut::<Window>(child).unwrap();
         assert_eq!(inspector.title, "Inspector");
+        assert!(!inspector.resizable);
         assert_eq!(inspector.resolution.size(), Vec2::new(600.0, 400.0));
         let position = bevy::window::WindowPosition::At(IVec2::new(-225, 152));
         assert_eq!(inspector.position, position);
@@ -173,6 +191,8 @@ mod tests {
                 .send_viewport_cmd_to(child_id, ViewportCommand::Minimized(false));
             ui.ctx()
                 .send_viewport_cmd_to(child_id, ViewportCommand::Maximized(false));
+            ui.ctx()
+                .send_viewport_cmd_to(child_id, ViewportCommand::Resizable(true));
             ui.ctx().send_viewport_cmd_to(
                 child_id,
                 ViewportCommand::OuterPosition(egui::pos2(f32::INFINITY, 81.0)),
@@ -191,6 +211,7 @@ mod tests {
         assert_eq!(inspector.position, position);
         assert_eq!(inspector.internal.take_minimize_request(), Some(false));
         assert_eq!(inspector.internal.take_maximize_request(), Some(false));
+        assert!(inspector.resizable);
         for entity in [root, unrelated] {
             let mut window = world.get_mut::<Window>(entity).unwrap();
             assert_eq!(window.position, bevy::window::WindowPosition::Automatic);
