@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.17]
+
+- Draw egui after Bevy's upscaling pass in `Core2d` and `Core3d`, keeping the overlay visible on the final camera output when switching from an Embedded Viewport to a Deferred Viewport.
+
 ## [0.5.16]
 
 - Extend Windows GL single-threaded rendering to Bevy's `RenderGraph`, `Core2d`, and `Core3d` schedules. This reduces contention for the GL context during GPU resource preparation and camera rendering.
@@ -86,6 +90,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.17]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.17
 [0.5.16]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.16
 [0.5.15]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.15
 [0.5.14]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.14
