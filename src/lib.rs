@@ -61,6 +61,12 @@ mod web_canvas_glyphs;
 mod web_input;
 #[cfg(target_os = "windows")]
 mod windows_gl;
+#[cfg(feature = "world-asset-validation")]
+mod world_asset_validation;
+#[cfg(feature = "world-asset-validation")]
+pub use world_asset_validation::{
+    CheckedWorldAssetRoot, WorldAssetSpawnFailed, WorldAssetSpawnFailure,
+};
 
 /// Builds Bevy's [`DefaultPlugins`] with egui-bevy's console log filter on native platforms.
 ///
@@ -655,6 +661,9 @@ impl ExtractResource<RenderApp> for CameraRenderStates {
 
 impl Plugin for EguiBevyPlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(feature = "world-asset-validation")]
+        world_asset_validation::install(app);
+
         #[cfg(not(target_arch = "wasm32"))]
         {
             gl_pbr::install(app);

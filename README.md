@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.5.0–0.5.20 | 0.38.1 | ^0.20.0 |
+| 0.5.0–0.5.21 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
 
@@ -68,7 +68,7 @@ For a single Bevy window, the plugin also filters Bevy's global `ButtonInput<Mou
 Enable the `winit` feature to select a preset for the whole app. Add `EguiBevyPlugin` after Bevy's `WinitPlugin`, as provided by `egui_bevy::default_plugins()`. On Linux, enable the appropriate Bevy window backend (`x11` or `wayland`) in the app.
 
 ```toml
-egui-bevy = { version = "0.5.20", features = ["winit"] }
+egui-bevy = { version = "0.5.21", features = ["winit"] }
 ```
 
 ```rust,ignore
@@ -143,6 +143,26 @@ To make a camera image interactive, allocate its rectangle with `egui::Sense::dr
 
 `examples/windows-overlay` demonstrates a 2D scene with egui. `examples/multi-window` demonstrates independent egui contexts in multiple native Bevy windows (the browser version uses one canvas). `examples/multi-viewport` demonstrates an existing Bevy window mapped with `EguiViewport`, deferred windows created by the plugin, and interactive Image targets embedded in the root viewport. `examples/split-screen` compares one rotating 3D scene through two adjustable camera viewports in one Bevy window. Its left and right camera-control windows can be moved freely and are not confined to their corresponding viewports. Both windows share a single egui context and input; they are not independent camera-specific UIs. `examples/windows-3d-overlay` demonstrates a rotating 3D cube with interactive egui controls on Windows.
 `examples/wasm-3d-overlay` is the WebGPU-only browser version. It is intended for GitHub Pages and requires a browser with WebGPU support; it does not include a WebGL2 fallback.
+
+### Checked world asset spawning
+
+Enable the `world-asset-validation` feature to check a Bevy `WorldAsset` on its first spawn. Any loader that produces a `WorldAsset`, including the glTF loader, can use this feature. `egui_bevy::default_plugins()` includes Bevy's `WorldSerializationPlugin` when the feature is enabled.
+
+```toml
+egui-bevy = { version = "0.5.21", features = ["world-asset-validation"] }
+```
+
+Use `CheckedWorldAssetRoot` with `EguiBevyPlugin` on roots that need validation. egui-bevy waits for the asset and its dependencies, then checks the component registration data in the app's `AppTypeRegistry`. A valid request becomes `WorldAssetRoot` and Bevy sends its usual `WorldInstanceReady` event. A failed request receives one `WorldAssetSpawnFailed` event on that entity with its asset ID, optional path, and error. The app can show that failure in its UI while other scenes keep loading. Insert `CheckedWorldAssetRoot` again after fixing the registration or reloading the asset to retry.
+
+```rust,ignore
+use egui_bevy::{CheckedWorldAssetRoot, WorldAssetSpawnFailed};
+
+commands.spawn(CheckedWorldAssetRoot(scene_handle)).observe(
+    |failure: On<WorldAssetSpawnFailed>| {
+        warn!("Could not open {:?}: {}", failure.path, failure.error);
+    },
+);
+```
 
 ## Development
 
