@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.6.0 | 0.38.1 | ^0.20.0 |
+| 0.6.0–0.6.1 | 0.38.1 | ^0.20.0 |
 | 0.5.0–0.5.21 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
@@ -28,7 +28,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 Starting with 0.6.0, the default Cargo features include native update modes and checked world asset spawning.
 
 ```toml
-egui-bevy = "0.6.0"
+egui-bevy = "0.6.1"
 ```
 
 To select either integration individually, set `default-features = false` and enable `winit` or `world-asset-validation` as needed.
@@ -125,6 +125,8 @@ The primary window is the root viewport. Existing secondary Bevy windows are ass
 Use `show_viewport_deferred_with_mode` with `ViewportDisplayMode::Embedded` to display a viewport inside its parent. Native windows handle egui's `ViewportCommand::Title`, `Decorations`, `Resizable`, `InnerSize`, `OuterPosition`, `Minimized`, `Maximized`, and `Focus`, subject to window manager support. Use `ctx.send_viewport_cmd()` for the current window or `ctx.send_viewport_cmd_to()` with a viewport ID to address another window. Pass `false` to `Minimized` or `Maximized` to restore that state. `OuterPosition` uses egui points in desktop space.
 
 Use `show_switchable_viewport()` for a library-managed title bar in both Embedded and Deferred modes. Pass the viewport's `mode`, `open` state, and a per-viewport flag for the mode switch. `ViewportBuilder::with_close_button(bool)` controls the close button independently. The mode switch sits immediately to the left of the close button or at the right edge when the close button is hidden.
+
+In Embedded mode, use the arrow at the left of the title bar to hide the body or restore the window to its previous size. In Deferred mode, the minimize button sits before the mode switch and close buttons. Use `ViewportBuilder::with_minimize_button(false)` to hide the collapse or minimize button. In `multi-viewport`, the entire Root Viewport menu scrolls horizontally and vertically. Use **Restore Transparent Preview** in that menu to restore the minimized window.
 
 `ViewportBuilder::with_resizable(bool)` controls resizing in both modes. Library-managed Deferred windows have a thin outline. On Windows and Linux, a two-line corner grip appears when resizing is enabled. Try the switch, close, and resize controls in **Automatic Preview** in the [multi-viewport example](examples/multi-viewport).
 
