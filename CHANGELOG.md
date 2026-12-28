@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.21]
+
+- Add the optional `world-asset-validation` feature. `CheckedWorldAssetRoot` waits for a Bevy `WorldAsset` and its dependencies, then checks component registration before passing the scene to Bevy's spawner.
+- Send `WorldAssetSpawnFailed` once per failed request with the asset ID, optional path, and load or registration error. Apps can handle the event while other scenes continue loading. Successful requests still receive Bevy's `WorldInstanceReady` event.
+
 ## [0.5.20]
 
 - Apply Light and Dark theme changes to egui widgets, including sliders and separators, in the same frame. System mode follows the theme reported by Bevy, and shared Embedded and Deferred Viewports follow the root viewport's theme. The [multi-viewport example](examples/multi-viewport) exposes all three modes.
@@ -109,6 +114,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.5.21]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.21
 [0.5.20]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.20
 [0.5.19]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.19
 [0.5.18]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.18
