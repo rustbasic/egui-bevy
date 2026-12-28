@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.2]
+
+- Include `EzStorage` in the standard egui-bevy dependency. Use `EguiBevyPlugin::with_persistence(app_id)` to enable app-scoped storage, then save and restore Serde values under keys chosen by the app.
+- Serialize and write RON files on a worker on native platforms and flush pending saves on app exit. Browser builds store values in app-scoped `localStorage`.
+- Save the chosen Light, Dark, or System theme in the [multi-viewport example](examples/multi-viewport) and restore it on the next run.
+
 ## [0.6.1]
 
 - Add an egui collapse arrow to the left of the Embedded Viewport title bar. It hides the body and restores the previous window size when expanded.
@@ -125,6 +131,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.6.2]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.2
 [0.6.1]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.1
 [0.6.0]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.0
 [0.5.21]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.21

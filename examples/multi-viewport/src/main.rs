@@ -3,8 +3,9 @@ use bevy::{camera::visibility::RenderLayers, prelude::*, render::render_resource
 use egui_bevy::show_switchable_viewport;
 use egui_bevy::{
     EguiBevyPlugin, EguiBevySet, EguiImagePointerInput, EguiViewport, EguiWindowKeyboardInputs,
-    EguiWindowPointerInputs, RenderBackend, ViewportDisplayMode, render_plugin_with_backend,
-    request_image_texture, show_viewport_deferred_with_mode, show_window_in_ui,
+    EguiWindowPointerInputs, EzStorage, RenderBackend, ViewportDisplayMode,
+    render_plugin_with_backend, request_image_texture, show_viewport_deferred_with_mode,
+    show_window_in_ui,
 };
 use std::sync::{Arc, Mutex};
 
@@ -71,7 +72,8 @@ fn run_app(#[cfg(not(target_arch = "wasm32"))] mode: egui_bevy::UpdateMode) {
             &ui_update_controls,
         )
     })
-    .with_shared_viewports();
+    .with_shared_viewports()
+    .with_persistence("egui-bevy-multi-viewport");
     #[cfg(not(target_arch = "wasm32"))]
     let plugin = plugin.with_update_mode(mode);
 
@@ -122,16 +124,34 @@ fn show_root_viewport(
     image_target_open: &mut [bool; 3],
     #[cfg(not(target_arch = "wasm32"))] update_controls: &update_controls::UpdateControls,
 ) {
+    let storage = EzStorage::from_context(ctx);
+    if let Some(storage) = &storage {
+        restore_theme(ctx, storage);
+    }
     egui::Window::new("Root Viewport").show(ctx, |ui| {
         egui::ScrollArea::both()
             .id_salt("root-viewport-controls")
             .show(ui, |ui| {
                 #[cfg(not(target_arch = "wasm32"))]
                 update_controls.show(ui);
+                let previous_theme = ctx.options(|options| options.theme_preference);
                 ui.horizontal(|ui| {
                     ui.label("Theme");
                     egui::widgets::global_theme_preference_buttons(ui);
                 });
+                let theme = ctx.options(|options| options.theme_preference);
+                if let Some(storage) = &storage
+                    && theme != previous_theme
+                {
+                    let value = match theme {
+                        egui::ThemePreference::Dark => "dark",
+                        egui::ThemePreference::Light => "light",
+                        egui::ThemePreference::System => "system",
+                    };
+                    if let Err(error) = storage.save_async("theme", value) {
+                        warn!("Could not save the theme preference: {error}");
+                    }
+                }
                 ui.separator();
                 show_viewport_contents(
                     ui,
@@ -208,6 +228,28 @@ fn show_root_viewport(
                 }
             });
     });
+}
+
+fn restore_theme(ctx: &egui::Context, storage: &EzStorage) {
+    let loaded = ctx.data_mut(|data| {
+        std::mem::replace(
+            data.get_temp_mut_or_default::<bool>(egui::Id::unique("theme-preference-loaded")),
+            true,
+        )
+    });
+    if loaded {
+        return;
+    }
+    match storage.load::<String>("theme") {
+        Ok(Some(preference)) => match preference.as_str() {
+            "dark" => ctx.set_theme(egui::ThemePreference::Dark),
+            "light" => ctx.set_theme(egui::ThemePreference::Light),
+            "system" => ctx.set_theme(egui::ThemePreference::System),
+            _ => warn!("Unknown saved theme preference"),
+        },
+        Ok(None) => {}
+        Err(error) => warn!("Could not restore the theme preference: {error}"),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

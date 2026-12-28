@@ -172,6 +172,7 @@ pub(super) fn collect_input(
 
     let shared_context = states.shared_context.clone();
     let shared_viewports = states.shared_viewports;
+    let storage = states.storage.clone();
     #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     let repaint = states.repaint.clone();
     for (entity, viewport_id, size, scale, cursor, focused) in &window_info {
@@ -193,6 +194,9 @@ pub(super) fn collect_input(
                 }
                 context
             });
+            if let Some(storage) = &storage {
+                storage.attach(&context);
+            }
             UiState {
                 context,
                 viewport_id: *viewport_id,
