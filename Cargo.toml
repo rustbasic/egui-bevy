@@ -1,6 +1,6 @@
 [package]
 name = "egui-bevy"
-version = "0.5.21"
+version = "0.6.0"
 edition = "2024"
 description = "Integration between egui and Bevy"
 repository = "https://github.com/rustbasic/egui-bevy"
@@ -14,6 +14,11 @@ name = "egui_bevy"
 path = "src/lib.rs"
 
 [features]
+default = [
+    "winit",
+    "world-asset-validation",
+    "bevy_winit?/x11", # Supply a window backend for standalone Linux builds.
+]
 gl-pbr = ["bevy/bevy_pbr"]
 winit = ["dep:bevy_winit"]
 world-asset-validation = ["bevy/bevy_world_serialization"]
