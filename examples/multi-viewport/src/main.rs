@@ -123,81 +123,90 @@ fn show_root_viewport(
     #[cfg(not(target_arch = "wasm32"))] update_controls: &update_controls::UpdateControls,
 ) {
     egui::Window::new("Root Viewport").show(ctx, |ui| {
-        #[cfg(not(target_arch = "wasm32"))]
-        update_controls.show(ui);
-        ui.horizontal(|ui| {
-            ui.label("Theme");
-            egui::widgets::global_theme_preference_buttons(ui);
-        });
-        ui.separator();
-        show_viewport_contents(
-            ui,
-            egui::Id::unique("primary_text_edit"),
-            "Blue 3D box: left-drag to move, right-drag to orbit, and scroll to resize.",
-            "Enter primary notes...",
-        );
-        ui.label("A / D: move the box left or right.");
-        ui.separator();
-        for (index, name) in ["Mapped Inspector", "Automatic Preview", "Scene Controls"]
-            .into_iter()
-            .enumerate()
-        {
-            ui.group(|ui| {
-                ui.label(name);
-                show_viewport_mode_control(
-                    ui,
-                    &mut deferred_viewport_open[index],
-                    &mut image_target_open[index],
-                );
+        egui::ScrollArea::both()
+            .id_salt("root-viewport-controls")
+            .show(ui, |ui| {
                 #[cfg(not(target_arch = "wasm32"))]
-                if deferred_viewport_open[index] && ui.button("Restore Deferred Viewport").clicked()
+                update_controls.show(ui);
+                ui.horizontal(|ui| {
+                    ui.label("Theme");
+                    egui::widgets::global_theme_preference_buttons(ui);
+                });
+                ui.separator();
+                show_viewport_contents(
+                    ui,
+                    egui::Id::unique("primary_text_edit"),
+                    "Blue 3D box: left-drag to move, right-drag to orbit, and scroll to resize.",
+                    "Enter primary notes...",
+                );
+                ui.label("A / D: move the box left or right.");
+                ui.separator();
+                for (index, name) in ["Mapped Inspector", "Automatic Preview", "Scene Controls"]
+                    .into_iter()
+                    .enumerate()
                 {
-                    restore_native_viewport(ctx, viewport_ids[index]);
+                    ui.group(|ui| {
+                        ui.label(name);
+                        show_viewport_mode_control(
+                            ui,
+                            &mut deferred_viewport_open[index],
+                            &mut image_target_open[index],
+                        );
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if deferred_viewport_open[index]
+                            && ui.button("Restore Deferred Viewport").clicked()
+                        {
+                            restore_native_viewport(ctx, viewport_ids[index]);
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if index == 1 && deferred_viewport_open[index] {
+                            show_title_bar_settings(ui, viewport_ids[index]);
+                            show_resizable_setting(
+                                ui,
+                                viewport_ids[index],
+                                "Automatic Preview resizable",
+                            );
+                        }
+                    });
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                if index == 1 && deferred_viewport_open[index] {
-                    show_title_bar_settings(ui, viewport_ids[index]);
-                    show_resizable_setting(ui, viewport_ids[index], "Automatic Preview resizable");
+                {
+                    let viewport = transparent_viewport();
+                    let id = egui::Id::from(viewport).with("open");
+                    let open = ctx
+                        .data(|data| data.get_temp::<bool>(id))
+                        .unwrap_or_default();
+                    let label = if open {
+                        "Close Transparent Preview"
+                    } else {
+                        "Open Transparent Preview"
+                    };
+                    if show_green_button(ui, label).clicked() {
+                        ctx.data_mut(|data| data.insert_temp(id, !open));
+                    }
+                    if open {
+                        show_title_bar_settings(ui, viewport);
+                        let decorations_id = egui::Id::from(viewport).with("decorations");
+                        let mut decorations = ctx
+                            .data(|data| data.get_temp::<bool>(decorations_id))
+                            .unwrap_or(true);
+                        if ui
+                            .checkbox(&mut decorations, "Transparent Preview title bar")
+                            .changed()
+                        {
+                            ctx.data_mut(|data| data.insert_temp(decorations_id, decorations));
+                            ctx.send_viewport_cmd_to(
+                                viewport,
+                                egui::ViewportCommand::Decorations(decorations),
+                            );
+                        }
+                        show_resizable_setting(ui, viewport, "Transparent Preview resizable");
+                        if ui.button("Restore Transparent Preview").clicked() {
+                            restore_native_viewport(ctx, viewport);
+                        }
+                    }
                 }
             });
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let viewport = transparent_viewport();
-            let id = egui::Id::from(viewport).with("open");
-            let open = ctx
-                .data(|data| data.get_temp::<bool>(id))
-                .unwrap_or_default();
-            let label = if open {
-                "Close Transparent Preview"
-            } else {
-                "Open Transparent Preview"
-            };
-            if show_green_button(ui, label).clicked() {
-                ctx.data_mut(|data| data.insert_temp(id, !open));
-            }
-            if open {
-                show_title_bar_settings(ui, viewport);
-                let decorations_id = egui::Id::from(viewport).with("decorations");
-                let mut decorations = ctx
-                    .data(|data| data.get_temp::<bool>(decorations_id))
-                    .unwrap_or(true);
-                if ui
-                    .checkbox(&mut decorations, "Transparent Preview title bar")
-                    .changed()
-                {
-                    ctx.data_mut(|data| data.insert_temp(decorations_id, decorations));
-                    ctx.send_viewport_cmd_to(
-                        viewport,
-                        egui::ViewportCommand::Decorations(decorations),
-                    );
-                }
-                show_resizable_setting(ui, viewport, "Transparent Preview resizable");
-                if ui.button("Restore Transparent Preview").clicked() {
-                    restore_native_viewport(ctx, viewport);
-                }
-            }
-        }
     });
 }
 
@@ -211,6 +220,7 @@ fn title_bar_option(context: &egui::Context, viewport: egui::ViewportId, key: &s
 #[cfg(not(target_arch = "wasm32"))]
 fn show_title_bar_settings(ui: &mut egui::Ui, viewport: egui::ViewportId) {
     for (key, label) in [
+        ("show_minimize_button", "Title bar collapse/minimize button"),
         ("show_mode_switch", "Title bar mode switch"),
         ("show_close_button", "Title bar close button"),
     ] {
@@ -546,6 +556,11 @@ fn show_ui(
                     builder
                         .with_title("Automatic Preview")
                         .with_resizable(title_bar_option(ctx, viewport, "resizable"))
+                        .with_minimize_button(title_bar_option(
+                            ctx,
+                            viewport,
+                            "show_minimize_button",
+                        ))
                         .with_close_button(title_bar_option(ctx, viewport, "show_close_button")),
                     &mut mode,
                     &mut open,
@@ -596,6 +611,7 @@ fn show_transparent_preview(context: &egui::Context, image: Option<Handle<Image>
             .with_inner_size([420.0, 340.0])
             .with_transparent(true)
             .with_decorations(decorations)
+            .with_minimize_button(title_bar_option(context, viewport, "show_minimize_button"))
             .with_close_button(title_bar_option(context, viewport, "show_close_button"))
             .with_resizable(resizable)
             .with_always_on_top(),

@@ -1,4 +1,5 @@
 use crate::{ViewportDisplayMode, show_viewport_deferred_with_mode};
+use egui::collapsing_header::{CollapsingState, paint_default_icon};
 use egui::{Context, Id, Ui, ViewportBuilder, ViewportClass, ViewportId};
 
 pub(super) const TITLE_BAR_HEIGHT: f32 = 28.0;
@@ -14,6 +15,7 @@ pub(super) struct NativeTitleBar {
 #[derive(Clone, Copy, Default)]
 pub(super) struct TitleButtons {
     switch_to: Option<ViewportDisplayMode>,
+    minimize: bool,
     close: bool,
 }
 
@@ -36,6 +38,9 @@ enum TitleAction {
 /// in the calling app. The title bar updates them on the next parent UI pass after an action.
 /// `show_mode_button` controls the switch independently for each viewport. Use
 /// [`ViewportBuilder::with_close_button`] to control the close button, which defaults to on.
+/// The Embedded title bar starts with an egui collapse arrow that toggles the body.
+/// The Deferred title bar shows a minimize button before the switch and close buttons.
+/// Use [`ViewportBuilder::with_minimize_button`] to control the button for either mode.
 /// The native window uses the library title bar in place of operating system decorations.
 /// [`ViewportBuilder::with_resizable`] controls resizing in either mode.
 /// With [`ViewportBuilder::with_transparent(true)`](ViewportBuilder::with_transparent),
@@ -68,6 +73,7 @@ pub fn show_switchable_viewport(
     let show_title = builder.decorations.unwrap_or(true)
         && builder.title_shown.unwrap_or(true)
         && builder.titlebar_shown.unwrap_or(true);
+    let show_minimize_button = builder.minimize_button.unwrap_or(true);
     let buttons = TitleButtons {
         switch_to: (show_mode_button && !cfg!(target_arch = "wasm32")).then_some(
             match current_mode {
@@ -75,10 +81,19 @@ pub fn show_switchable_viewport(
                 ViewportDisplayMode::Deferred => ViewportDisplayMode::Embedded,
             },
         ),
+        minimize: current_mode == ViewportDisplayMode::Deferred && show_minimize_button,
         close: builder.close_button.unwrap_or(true),
     };
 
     if current_mode == ViewportDisplayMode::Embedded {
+        let mut collapse = (show_title && show_minimize_button).then(|| {
+            CollapsingState::load_with_default_open(
+                context,
+                Id::from(viewport_id).with("egui-bevy-embedded-collapse"),
+                true,
+            )
+        });
+        let collapsed = collapse.as_ref().is_some_and(|state| !state.is_open());
         let transparent = builder.transparent == Some(true);
         let title = builder
             .title
@@ -87,6 +102,10 @@ pub fn show_switchable_viewport(
             .unwrap_or("")
             .to_owned();
         let mut window = egui::Window::from_viewport(viewport_id, builder).title_bar(false);
+        if collapsed {
+            // Let the title set the visible height and preserve egui's expanded resize state.
+            window = window.resizable(false);
+        }
         if transparent {
             window = window.frame(
                 egui::Frame::window(&context.global_style())
@@ -104,10 +123,19 @@ pub fn show_switchable_viewport(
                     ui.painter()
                         .rect_filled(rect, 0.0, ui.visuals().window_fill().to_opaque());
                 }
-                paint_title_bar(ui, rect, &title, viewport_id, buttons);
-                ui.separator();
+                let title_rect = if let Some(state) = &mut collapse {
+                    paint_collapse_button(ui, rect, state)
+                } else {
+                    rect
+                };
+                paint_title_bar(ui, title_rect, &title, viewport_id, buttons);
+                if !collapsed {
+                    ui.separator();
+                }
             }
-            callback(ui, ViewportClass::EmbeddedWindow);
+            if !collapsed {
+                callback(ui, ViewportClass::EmbeddedWindow);
+            }
         });
     } else {
         #[cfg(not(target_arch = "wasm32"))]
@@ -341,6 +369,29 @@ fn resize_regions(
     ]
 }
 
+fn paint_collapse_button(ui: &mut Ui, rect: egui::Rect, state: &mut CollapsingState) -> egui::Rect {
+    let size = egui::vec2(rect.width().min(24.0), rect.height() - 4.0);
+    let bounds = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + size.x / 2.0, rect.center().y),
+        size,
+    );
+    let hint = if state.is_open() {
+        "Collapse window"
+    } else {
+        "Expand window"
+    };
+    let mut response = title_button(ui, bounds, "collapse-viewport", hint);
+    if response.clicked() {
+        state.toggle(ui);
+        state.store(ui.ctx());
+    }
+    let icon_size = ui.spacing().icon_width.min(size.x).min(size.y);
+    response.rect = egui::Rect::from_center_size(bounds.center(), egui::Vec2::splat(icon_size));
+    let openness = state.openness(ui.ctx());
+    paint_default_icon(ui, openness, &response);
+    rect.with_min_x(bounds.right())
+}
+
 fn paint_title_bar(
     ui: &mut Ui,
     rect: egui::Rect,
@@ -349,7 +400,9 @@ fn paint_title_bar(
     buttons: TitleButtons,
 ) -> egui::Rect {
     const GAP: f32 = 4.0;
-    let count = u32::from(buttons.close) + u32::from(buttons.switch_to.is_some());
+    let count = u32::from(buttons.close)
+        + u32::from(buttons.switch_to.is_some())
+        + u32::from(buttons.minimize);
     let button_width =
         ((rect.width() - GAP * (count + 1) as f32) / count.max(1) as f32).clamp(0.0, 24.0);
     let mut right = rect.max.x;
@@ -386,6 +439,20 @@ fn paint_title_bar(
             paint_switch_icon(ui, bounds.center(), mode, icon_stroke(ui, &response));
             if response.clicked() {
                 send_action(ui.ctx(), viewport_id, TitleAction::SwitchTo(mode));
+            }
+        }
+        if buttons.minimize {
+            let bounds = next_rect();
+            let response = title_button(ui, bounds, "minimize-viewport", "Minimize window");
+            let center = bounds.center();
+            let offset = egui::vec2(4.0, 0.0);
+            ui.painter().line_segment(
+                [center - offset, center + offset],
+                icon_stroke(ui, &response),
+            );
+            if response.clicked() {
+                ui.ctx()
+                    .send_viewport_cmd_to(viewport_id, egui::ViewportCommand::Minimized(true));
             }
         }
     }
@@ -493,6 +560,82 @@ mod tests {
         }
     }
 
+    #[test]
+    fn embedded_collapse_hides_the_body_and_restores_the_window_size() {
+        let context = Context::default();
+        context.global_style_mut(|style| style.animation_time = 0.0);
+        let viewport = ViewportId::from_hash_of("collapse preview");
+        let body_fill = egui::Color32::from_rgb(176, 57, 28);
+        let frame = |events| {
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 720.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let mut mode = ViewportDisplayMode::Embedded;
+                    let mut open = true;
+                    show_switchable_viewport(
+                        ui.ctx(),
+                        viewport,
+                        ViewportBuilder::default()
+                            .with_title("Transparent Preview")
+                            .with_transparent(true)
+                            .with_inner_size([360.0, 240.0])
+                            .with_min_inner_size([260.0, 160.0]),
+                        &mut mode,
+                        &mut open,
+                        false,
+                        move |ui, _| {
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(220.0, 140.0),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().rect_filled(rect, 0.0, body_fill);
+                        },
+                    );
+                },
+            );
+            output.textures_delta.clear();
+            let has_body = output.shapes.iter().any(
+                |shape| matches!(&shape.shape, egui::Shape::Rect(rect) if rect.fill == body_fill),
+            );
+            let rect = context.memory(|memory| memory.area_rect(Id::unique(viewport)).unwrap());
+            (rect, has_body)
+        };
+        let click_collapse = |window: egui::Rect| {
+            let pos = window.left_top() + egui::vec2(17.0, 20.0);
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frame(vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+        };
+
+        frame(vec![]);
+        let (expanded, has_body) = frame(vec![]);
+        assert!(has_body);
+
+        click_collapse(expanded);
+        let (collapsed, has_body) = frame(vec![]);
+        assert!(!has_body);
+        assert!(collapsed.height() <= TITLE_BAR_HEIGHT + 20.0);
+        assert_eq!(collapsed.width(), expanded.width());
+
+        click_collapse(collapsed);
+        let (restored, has_body) = frame(vec![]);
+        assert!(has_body);
+        assert_eq!(restored, expanded);
+    }
+
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     #[test]
     fn native_frame_grip_captures_resize_only_when_enabled() {
@@ -547,8 +690,9 @@ mod tests {
     }
 
     #[test]
-    fn title_switch_and_close_have_separate_click_targets() {
+    fn title_buttons_have_separate_click_targets() {
         let context = Context::default();
+        context.set_embed_viewports(false);
         let viewport = ViewportId::from_hash_of("title bar test");
         let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 100.0));
         let frame = |buttons, events| {
@@ -559,6 +703,11 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
+                    ui.ctx().show_viewport_deferred(
+                        viewport,
+                        ViewportBuilder::default(),
+                        |_, _| {},
+                    );
                     paint_title_bar(
                         ui,
                         bounds.with_max_y(TITLE_BAR_HEIGHT),
@@ -569,40 +718,63 @@ mod tests {
                 },
             );
             output.textures_delta.clear();
+            output
         };
-        let deferred = Some(ViewportDisplayMode::Deferred);
-        let embedded = Some(ViewportDisplayMode::Embedded);
-        for (switch_to, close, x, expected) in [
+        let native_buttons = TitleButtons {
+            switch_to: Some(ViewportDisplayMode::Embedded),
+            minimize: true,
+            close: true,
+        };
+        for (buttons, x, expected_action, expected_minimized) in [
+            (native_buttons, 248.0, None, true),
             (
-                deferred,
-                true,
+                native_buttons,
                 276.0,
-                Some(TitleAction::SwitchTo(ViewportDisplayMode::Deferred)),
-            ),
-            (deferred, true, 304.0, Some(TitleAction::Close)),
-            (
-                embedded,
-                false,
-                304.0,
                 Some(TitleAction::SwitchTo(ViewportDisplayMode::Embedded)),
+                false,
             ),
-            (None, false, 304.0, None),
+            (native_buttons, 304.0, Some(TitleAction::Close), false),
+            (
+                TitleButtons {
+                    minimize: false,
+                    ..native_buttons
+                },
+                248.0,
+                None,
+                false,
+            ),
+            (
+                TitleButtons {
+                    switch_to: Some(ViewportDisplayMode::Deferred),
+                    ..TitleButtons::default()
+                },
+                304.0,
+                Some(TitleAction::SwitchTo(ViewportDisplayMode::Deferred)),
+                false,
+            ),
+            (TitleButtons::default(), 304.0, None, false),
         ] {
-            let buttons = TitleButtons { switch_to, close };
             let pos = egui::pos2(x, TITLE_BAR_HEIGHT / 2.0);
             frame(buttons, vec![egui::Event::PointerMoved(pos)]);
-            for pressed in [true, false] {
-                frame(
-                    buttons,
-                    vec![egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    }],
-                );
-            }
-            assert_eq!(take_action(&context, viewport), expected);
+            let pointer_event = |pressed| {
+                vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }]
+            };
+            frame(buttons, pointer_event(true));
+            let output = frame(buttons, pointer_event(false));
+            let minimized = |id| {
+                output.viewport_output[&id]
+                    .commands
+                    .iter()
+                    .any(|command| matches!(command, egui::ViewportCommand::Minimized(true)))
+            };
+            assert_eq!(take_action(&context, viewport), expected_action);
+            assert_eq!(minimized(viewport), expected_minimized);
+            assert!(!minimized(ViewportId::ROOT));
         }
     }
 }
