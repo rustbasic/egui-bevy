@@ -2571,9 +2571,10 @@ dependencies = [
 
 [[package]]
 name = "egui-bevy"
-version = "0.5.21"
+version = "0.6.0"
 dependencies = [
  "bevy",
+ "bevy_winit",
  "egui",
  "egui-wgpu",
  "egui_system_font_provider",

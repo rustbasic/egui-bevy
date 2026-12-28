@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.0]
+
+- Enable `world-asset-validation` and `winit` by default. A plain egui-bevy dependency provides `CheckedWorldAssetRoot`, `WorldAssetSpawnFailed`, and the native update presets. Checked spawning applies to roots that use `CheckedWorldAssetRoot`, and the native update mode starts at `Inherit`.
+- Include X11 support in the Linux defaults. Apps that manage their own window backend or Cargo feature set can use `default-features = false` and enable either feature individually.
+
 ## [0.5.21]
 
 - Add the optional `world-asset-validation` feature. `CheckedWorldAssetRoot` waits for a Bevy `WorldAsset` and its dependencies, then checks component registration before passing the scene to Bevy's spawner.
@@ -114,6 +119,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.6.0]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.0
 [0.5.21]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.21
 [0.5.20]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.20
 [0.5.19]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.5.19

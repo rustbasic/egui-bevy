@@ -20,9 +20,18 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
+| 0.6.0 | 0.38.1 | ^0.20.0 |
 | 0.5.0–0.5.21 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
+
+Starting with 0.6.0, the default Cargo features include native update modes and checked world asset spawning.
+
+```toml
+egui-bevy = "0.6.0"
+```
+
+To select either integration individually, set `default-features = false` and enable `winit` or `world-asset-validation` as needed.
 
 ## Motivation
 
@@ -65,11 +74,7 @@ For a single Bevy window, the plugin also filters Bevy's global `ButtonInput<Mou
 
 ### Native app update modes
 
-Enable the `winit` feature to select a preset for the whole app. Add `EguiBevyPlugin` after Bevy's `WinitPlugin`, as provided by `egui_bevy::default_plugins()`. On Linux, enable the appropriate Bevy window backend (`x11` or `wayland`) in the app.
-
-```toml
-egui-bevy = { version = "0.5.21", features = ["winit"] }
-```
+Native apps can select an update preset for the whole app. Add `EguiBevyPlugin` after Bevy's `WinitPlugin`, as provided by `egui_bevy::default_plugins()`. The default features include X11 support on Linux. Apps that already build Bevy with Wayland only can set `default-features = false` and re-enable `winit` to keep that setup.
 
 ```rust,ignore
 app.add_plugins(egui_bevy::default_plugins());
@@ -146,11 +151,7 @@ To make a camera image interactive, allocate its rectangle with `egui::Sense::dr
 
 ### Checked world asset spawning
 
-Enable the `world-asset-validation` feature to check a Bevy `WorldAsset` on its first spawn. Any loader that produces a `WorldAsset`, including the glTF loader, can use this feature. `egui_bevy::default_plugins()` includes Bevy's `WorldSerializationPlugin` when the feature is enabled.
-
-```toml
-egui-bevy = { version = "0.5.21", features = ["world-asset-validation"] }
-```
+Checked spawning is available with the default Cargo features for any loader that produces a Bevy `WorldAsset`, including the glTF loader. `egui_bevy::default_plugins()` includes Bevy's `WorldSerializationPlugin` when `world-asset-validation` is enabled.
 
 Use `CheckedWorldAssetRoot` with `EguiBevyPlugin` on roots that need validation. egui-bevy waits for the asset and its dependencies, then checks the component registration data in the app's `AppTypeRegistry`. A valid request becomes `WorldAssetRoot` and Bevy sends its usual `WorldInstanceReady` event. A failed request receives one `WorldAssetSpawnFailed` event on that entity with its asset ID, optional path, and error. The app can show that failure in its UI while other scenes keep loading. Insert `CheckedWorldAssetRoot` again after fixing the registration or reloading the asset to retry.
 
