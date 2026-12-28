@@ -710,6 +710,9 @@ pub(super) fn run_camera_ui(
         let Some(size) = camera.physical_viewport_size() else {
             continue;
         };
+        if let Some(storage) = &states.storage {
+            storage.attach(&camera_ui.context);
+        }
         let scale = camera
             .target_scaling_factor()
             .unwrap_or(1.0)

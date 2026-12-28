@@ -30,6 +30,8 @@ use std::{
 };
 
 mod cursor;
+mod ez_storage;
+pub use ez_storage::EzStorage;
 #[cfg(not(target_arch = "wasm32"))]
 mod gl_pbr;
 #[cfg(all(feature = "gl-pbr", not(target_arch = "wasm32")))]
@@ -323,6 +325,7 @@ impl EguiCameraUi {
 pub struct EguiBevyPlugin {
     ui: Arc<UiCallback>,
     shared_viewports: bool,
+    persistence_app_id: Option<String>,
     pointer_button_input_blocking: bool,
     scroll_input_blocking: bool,
     touch_input_blocking: bool,
@@ -336,6 +339,7 @@ impl EguiBevyPlugin {
         Self {
             ui: Arc::new(ui),
             shared_viewports: false,
+            persistence_app_id: None,
             pointer_button_input_blocking: true,
             scroll_input_blocking: true,
             touch_input_blocking: true,
@@ -350,6 +354,14 @@ impl EguiBevyPlugin {
     /// unmapped deferred viewports get their own Bevy window and camera. WASM viewports remain embedded.
     pub fn with_shared_viewports(mut self) -> Self {
         self.shared_viewports = true;
+        self
+    }
+
+    /// Provides [`EzStorage`] for app data under a stable application ID.
+    ///
+    /// Access it as a Bevy resource or call [`EzStorage::from_context`] in an egui callback.
+    pub fn with_persistence(mut self, app_id: impl Into<String>) -> Self {
+        self.persistence_app_id = Some(app_id.into());
         self
     }
 
@@ -600,6 +612,7 @@ struct UiStates {
     // Distinguish startup before the primary window exists from the root being closed.
     root_window_seen: bool,
     shared_context: Option<egui::Context>,
+    storage: Option<EzStorage>,
     #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     repaint: Option<update_mode::RepaintSignal>,
     windows: BTreeMap<Entity, UiState>,
@@ -670,6 +683,10 @@ impl Plugin for EguiBevyPlugin {
             image_target::install_fallback(app);
         }
 
+        let storage = self
+            .persistence_app_id
+            .as_deref()
+            .and_then(|app_id| ez_storage::install(app, app_id));
         app.insert_resource(RenderErrorHandler(recover_device_lost));
         app.init_resource::<Clipboard>()
             .insert_resource(EguiPointerState::default())
@@ -686,6 +703,7 @@ impl Plugin for EguiBevyPlugin {
                 shared_viewports: self.shared_viewports,
                 root_window_seen: false,
                 shared_context: self.shared_viewports.then(|| create_context(true)),
+                storage,
                 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
                 repaint: None,
                 windows: BTreeMap::new(),

@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.6.0–0.6.1 | 0.38.1 | ^0.20.0 |
+| 0.6.0–0.6.2 | 0.38.1 | ^0.20.0 |
 | 0.5.0–0.5.21 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
@@ -28,7 +28,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 Starting with 0.6.0, the default Cargo features include native update modes and checked world asset spawning.
 
 ```toml
-egui-bevy = "0.6.1"
+egui-bevy = "0.6.2"
 ```
 
 To select either integration individually, set `default-features = false` and enable `winit` or `world-asset-validation` as needed.
@@ -150,6 +150,17 @@ To make a camera image interactive, allocate its rectangle with `egui::Sense::dr
 
 `examples/windows-overlay` demonstrates a 2D scene with egui. `examples/multi-window` demonstrates independent egui contexts in multiple native Bevy windows (the browser version uses one canvas). `examples/multi-viewport` demonstrates an existing Bevy window mapped with `EguiViewport`, deferred windows created by the plugin, and interactive Image targets embedded in the root viewport. `examples/split-screen` compares one rotating 3D scene through two adjustable camera viewports in one Bevy window. Its left and right camera-control windows can be moved freely and are not confined to their corresponding viewports. Both windows share a single egui context and input; they are not independent camera-specific UIs. `examples/windows-3d-overlay` demonstrates a rotating 3D cube with interactive egui controls on Windows.
 `examples/wasm-3d-overlay` is the WebGPU-only browser version. It is intended for GitHub Pages and requires a browser with WebGPU support; it does not include a WebGL2 fallback.
+
+### App data storage
+
+`EzStorage` is included in egui-bevy 0.6.2. Use `EguiBevyPlugin::new(draw_ui).with_persistence("my-app")` to enable storage for a stable app ID. Read it as `Res<EzStorage>` in Bevy systems or call `EzStorage::from_context(ctx)` inside an egui callback. Store app settings and other Serde values under keys you choose.
+
+```rust,ignore
+let saved_theme = storage.load::<String>("theme")?;
+storage.save_async("theme", "dark")?;
+```
+
+A missing key returns `Ok(None)`. On desktop, a worker serializes owned values and writes RON files in submission order. Use `flush()` to wait for saves and check write errors. egui-bevy flushes pending writes on normal app exit. In a browser, the same API uses `localStorage` scoped to the app ID and writes synchronously. The [multi-viewport example](examples/multi-viewport) saves the selected theme and restores it on restart.
 
 ### Checked world asset spawning
 

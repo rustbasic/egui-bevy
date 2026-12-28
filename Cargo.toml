@@ -1,6 +1,6 @@
 [package]
 name = "egui-bevy"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2024"
 description = "Integration between egui and Bevy"
 repository = "https://github.com/rustbasic/egui-bevy"
@@ -27,11 +27,14 @@ world-asset-validation = ["bevy/bevy_world_serialization"]
 bevy = { version = "0.20.0", default-features = false, features = ["std", "bevy_log", "bevy_render", "bevy_core_pipeline", "bevy_window", "keyboard", "mouse", "system_clipboard"] }
 egui = { version = "0.38.1", features = ["default_fonts"] }
 egui-wgpu = { version = "0.38.1", default-features = false }
+ron = { version = "0.12.3", default-features = false }
+serde = { version = "1", default-features = false }
 wgpu = { version = "30", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bevy_winit = { version = "0.20.0", default-features = false, optional = true }
 egui_system_font_provider = "0.38.1"
+tempfile = "3"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 raw-window-handle = "0.6"
@@ -40,7 +43,7 @@ windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphic
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "Clipboard", "CompositionEvent", "CssStyleDeclaration", "Document", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "ImageData", "InputEvent", "KeyboardEvent", "Navigator", "TextMetrics", "Window"] }
+web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "Clipboard", "CompositionEvent", "CssStyleDeclaration", "Document", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "ImageData", "InputEvent", "KeyboardEvent", "Navigator", "Storage", "TextMetrics", "Window"] }
 wgpu = { version = "30", default-features = false, features = ["webgpu"] }
 
 [target.'cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))'.dependencies]
