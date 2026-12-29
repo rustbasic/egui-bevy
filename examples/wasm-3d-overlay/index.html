@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>egui-bevy WebGPU 3D Overlay</title>
+    <title>egui-bevy 3D Overlay</title>
     <link data-trunk rel="rust" data-wasm-opt="z" href="Cargo.toml">
     <style>
       html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: #171923; color: #f7fafc; font: 14px system-ui, sans-serif; }
@@ -16,32 +16,19 @@
   </head>
   <body>
     <main id="app">
-      <div id="status">Starting WebGPU demo…</div>
+      <div id="status">Starting graphics…</div>
       <div id="canvas-wrap"><canvas id="bevy-canvas"></canvas></div>
     </main>
     <script>
       const status = document.querySelector("#status");
-      if (!navigator.gpu) {
-        status.classList.add("error");
-        status.textContent = "WebGPU is unavailable in this browser. This demo requires WebGPU and has no WebGL2 fallback.";
-      } else {
-        status.textContent = "WebGPU available. Starting demo…";
-        if (document.querySelector('link[data-trunk][rel="rust"]')) {
-          import("./wasm_3d_overlay.js")
-            .then(({ default: init }) => init())
-            .then(() => {
-              status.textContent = "WebGPU demo running. Drag to orbit; use the wheel to zoom.";
-            })
-            .catch((error) => {
-              console.error(error);
-              status.classList.add("error");
-              status.textContent = `Failed to start the WebGPU demo: ${error}`;
-            });
-        } else {
-          window.addEventListener("TrunkApplicationStarted", () => {
-            status.textContent = "WebGPU demo running. Drag to orbit; use the wheel to zoom.";
-          }, { once: true });
-        }
+      if (document.querySelector('link[data-trunk][rel="rust"]')) {
+        import("./wasm_3d_overlay.js")
+          .then(({ default: init }) => init())
+          .catch((error) => {
+            console.error(error);
+            status.classList.add("error");
+            status.textContent = `Unable to load the demo (${error}).`;
+          });
       }
     </script>
   </body>

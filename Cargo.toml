@@ -1,6 +1,6 @@
 [package]
 name = "egui-bevy"
-version = "0.6.2"
+version = "0.6.3"
 edition = "2024"
 description = "Integration between egui and Bevy"
 repository = "https://github.com/rustbasic/egui-bevy"
@@ -43,8 +43,8 @@ windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphic
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "Clipboard", "CompositionEvent", "CssStyleDeclaration", "Document", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "ImageData", "InputEvent", "KeyboardEvent", "Navigator", "Storage", "TextMetrics", "Window"] }
-wgpu = { version = "30", default-features = false, features = ["webgpu"] }
+web-sys = { version = "0.3", features = ["CanvasRenderingContext2d", "Clipboard", "CompositionEvent", "CssStyleDeclaration", "Document", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "HtmlInputElement", "ImageData", "InputEvent", "KeyboardEvent", "Navigator", "Node", "Storage", "TextMetrics", "Window"] }
+wgpu = { version = "30", default-features = false, features = ["webgl", "webgpu"] }
 
 [target.'cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))'.dependencies]
 egui-wgpu = { version = "0.38.1", default-features = false, features = ["fragile-send-sync-non-atomic-wasm"] }
