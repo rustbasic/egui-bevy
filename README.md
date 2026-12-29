@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.6.0–0.6.4 | 0.38.1 | ^0.20.0 |
+| 0.6.0–0.6.5 | 0.38.1 | ^0.20.0 |
 | 0.5.0–0.5.21 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
@@ -28,7 +28,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 Starting with 0.6.0, the default Cargo features include native update modes and checked world asset spawning.
 
 ```toml
-egui-bevy = "0.6.4"
+egui-bevy = "0.6.5"
 ```
 
 To select either integration individually, set `default-features = false` and enable `winit` or `world-asset-validation` as needed.
@@ -172,6 +172,8 @@ app.add_plugins(egui_bevy::default_plugins().set(renderer).set(WindowPlugin {
 The helper returns the chosen backend and falls back when the preferred backend cannot create a surface, adapter, or device. It may replace the canvas on fallback, so attach your canvas event listeners after calling it. Both wgpu backends are included by egui-bevy on WASM. For apps using Bevy's own rendering pipelines, enable Bevy's `webgl2` feature (included in its standard presets) and leave its `webgpu` feature disabled to keep those pipelines WebGL2-compatible.
 
 The [WASM 3D overlay example](examples/wasm-3d-overlay) tries WebGPU first. Add `?renderer=webgl2` to the demo URL to try WebGL2 first. The page shows which backend was selected.
+
+In WASM builds, the canvas and egui-bevy's browser text input share the primary viewport's focus. This keeps `TextEdit` carets blinking while the browser input receives text. Other page controls can take focus normally.
 
 ### App data storage
 
