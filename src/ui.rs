@@ -131,7 +131,8 @@ fn finish_output(
     let output = &packet.output;
     #[cfg(target_arch = "wasm32")]
     if Some(entity) == primary {
-        web_input::update_focus(output.platform_output.ime.is_some());
+        let canvas_focused = windows.get(entity).is_ok_and(|window| window.focused);
+        web_input::update_focus(output.platform_output.ime.is_some(), canvas_focused);
     }
 
     pointer_states.0.insert(entity, pointer);

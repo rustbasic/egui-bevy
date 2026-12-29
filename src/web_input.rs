@@ -4,7 +4,7 @@ use std::{
 };
 
 use wasm_bindgen::{JsCast, closure::Closure};
-use web_sys::{Event, HtmlInputElement};
+use web_sys::{Document, Event, HtmlCanvasElement, HtmlInputElement};
 
 thread_local! {
     static INPUT: RefCell<Option<WebInput>> = const { RefCell::new(None) };
@@ -15,8 +15,8 @@ struct WebInput {
     input: HtmlInputElement,
     // Keep the closures alive for as long as their DOM event listeners are registered.
     _listeners: Vec<Closure<dyn FnMut(Event)>>,
-    focused: Rc<Cell<bool>>,
-    ime_enabled: Rc<Cell<bool>>,
+    canvas: Option<HtmlCanvasElement>,
+    ime_enabled: bool,
     composing: Rc<Cell<bool>>,
     suppress_composition_end: Rc<Cell<bool>>,
     preedit_text: Rc<RefCell<String>>,
@@ -41,7 +41,8 @@ pub(crate) fn install() {
         let _ = input.set_attribute("type", "text");
         let _ = input.set_attribute("autocapitalize", "off");
         let _ = input.set_attribute("autocomplete", "off");
-        let _ = input.set_attribute("aria-hidden", "true");
+        let _ = input.set_attribute("tabindex", "-1");
+        let _ = input.set_attribute("aria-label", "Text input");
         let style = input.style();
 
         for (name, value) in [
@@ -67,8 +68,6 @@ pub(crate) fn install() {
         let suppress_composition_end = Rc::new(Cell::new(false));
         let preedit_text = Rc::new(RefCell::new(String::new()));
         let last_text = Rc::new(RefCell::new(String::new()));
-        let focused = Rc::new(Cell::new(false));
-        let ime_enabled = Rc::new(Cell::new(false));
         let mut listeners = Vec::new();
 
         {
@@ -206,30 +205,11 @@ pub(crate) fn install() {
             }
         });
 
-        {
-            let focused = focused.clone();
-            add_listener(&input, "focus", &mut listeners, move |_| {
-                focused.set(true);
-            });
-        }
-        {
-            let focused = focused.clone();
-            let ime_enabled = ime_enabled.clone();
-            let input_for_blur = input.clone();
-            add_listener(&input, "blur", &mut listeners, move |_| {
-                focused.set(false);
-                if ime_enabled.get() {
-                    // Restore focus during the browser's blur handling so mobile keyboards stay available.
-                    let _ = input_for_blur.focus();
-                }
-            });
-        }
-
         *slot.borrow_mut() = Some(WebInput {
             input,
             _listeners: listeners,
-            focused,
-            ime_enabled,
+            canvas: None,
+            ime_enabled: false,
             composing,
             suppress_composition_end,
             preedit_text,
@@ -258,17 +238,55 @@ pub(crate) fn commit_preedit_before_pointer() -> Option<egui::Event> {
     })
 }
 
-pub(crate) fn update_focus(ime_enabled: bool) {
+pub(crate) fn viewport_has_focus(canvas_focused: bool) -> bool {
+    INPUT.with(|slot| {
+        let slot = slot.borrow();
+        let Some(input) = slot.as_ref() else {
+            return canvas_focused;
+        };
+        input.input.owner_document().is_some_and(|document| {
+            document.has_focus().unwrap_or(false)
+                && (canvas_focused || text_input_has_focus(&document, &input.input))
+        })
+    })
+}
+
+fn text_input_has_focus(document: &Document, input: &HtmlInputElement) -> bool {
+    document
+        .active_element()
+        .is_some_and(|element| element.is_same_node(Some(input)))
+}
+
+pub(crate) fn update_focus(ime_enabled: bool, canvas_focused: bool) {
     INPUT.with(|slot| {
         let mut slot = slot.borrow_mut();
         let Some(input) = slot.as_mut() else { return };
-        let was_ime_enabled = input.ime_enabled.replace(ime_enabled);
+        let Some(document) = input.input.owner_document() else {
+            return;
+        };
+        let was_ime_enabled = std::mem::replace(&mut input.ime_enabled, ime_enabled);
+        let document_focused = document.has_focus().unwrap_or(false);
         if ime_enabled {
-            if !input.focused.get() {
+            // Transfer focus within the app. A blur or a background frame must not steal it.
+            if document_focused
+                && canvas_focused
+                && let Some(canvas) = document
+                    .active_element()
+                    .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
+            {
+                input.canvas = Some(canvas);
                 let _ = input.input.focus();
             }
         } else if was_ime_enabled {
-            let _ = input.input.blur();
+            let canvas = input.canvas.take();
+            if document_focused && text_input_has_focus(&document, &input.input) {
+                if let Some(canvas) = canvas {
+                    let _ = canvas.focus();
+                }
+                if text_input_has_focus(&document, &input.input) {
+                    let _ = input.input.blur();
+                }
+            }
             input.input.set_value("");
             input.preedit_text.borrow_mut().clear();
             input.last_text.borrow_mut().clear();

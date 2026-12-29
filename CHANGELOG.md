@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.5]
+
+- Keep the primary WASM viewport focused when browser keyboard focus moves from its canvas to egui-bevy's text input. This keeps `TextEdit` active and its caret blinking during text entry.
+- Preserve focus on other page elements when the user selects them. Label the browser text input for assistive technology and keep it out of sequential tab navigation.
+
 ## [0.6.4]
 
 - Extend the sRGB camera texture fallback to WebGL2. When the GL adapter lacks alternate texture views, a camera target configured as `Rgba8Unorm` with an `Rgba8UnormSrgb` view uses `Rgba8UnormSrgb` as its base format.
@@ -141,6 +146,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.6.5]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.5
 [0.6.4]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.4
 [0.6.3]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.3
 [0.6.2]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.2

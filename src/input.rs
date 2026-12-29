@@ -226,6 +226,11 @@ pub(super) fn collect_input(
         state.pixels_per_point = *scale;
         state.events.clear();
         state.focused = *focused;
+        #[cfg(target_arch = "wasm32")]
+        if Some(*entity) == primary {
+            // The hidden text input and the canvas share the primary egui viewport's focus.
+            state.focused = web_input::viewport_has_focus(*focused);
+        }
         state.keyboard_capture.begin_frame();
         if state.active_touches.is_empty() {
             state.cursor = cursor.map(|p| egui::pos2(p.x, p.y));
