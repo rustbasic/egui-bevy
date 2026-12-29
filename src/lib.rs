@@ -22,6 +22,7 @@ use bevy::{
             window::{ExtractedWindow, SurfaceData, create_surfaces},
         },
     },
+    time::Real,
 };
 use egui_wgpu::{Renderer, RendererOptions, ScreenDescriptor};
 use std::{
@@ -237,8 +238,8 @@ fn run_image_texture_frame(
 ///
 /// Images use `Rgba8Unorm` or `Rgba8UnormSrgb` and store sRGB-encoded RGB values.
 /// A camera can render to an `Rgba8Unorm` image through an `Rgba8UnormSrgb` view
-/// to encode the colors as it writes them. On native GL devices without alternate
-/// view formats, the plugin uses `Rgba8UnormSrgb` as the camera image's base format.
+/// to encode the colors as it writes them. On GL backends without alternate view
+/// formats, including WebGL2, the plugin uses `Rgba8UnormSrgb` as the camera image's base format.
 pub fn request_image_texture(
     context: &egui::Context,
     image: &Handle<bevy::image::Image>,
@@ -611,6 +612,7 @@ struct RenderState {
 
 #[derive(Resource, Default)]
 struct UiStates {
+    frame_time: Time<Real>,
     callback: Option<Arc<UiCallback>>,
     shared_viewports: bool,
     // Distinguish startup before the primary window exists from the root being closed.
@@ -682,10 +684,8 @@ impl Plugin for EguiBevyPlugin {
         world_asset_validation::install(app);
 
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            gl_pbr::install(app);
-            image_target::install_fallback(app);
-        }
+        gl_pbr::install(app);
+        image_target::install_fallback(app);
 
         let storage = self
             .persistence_app_id
@@ -703,6 +703,7 @@ impl Plugin for EguiBevyPlugin {
                 touch: self.touch_input_blocking,
             })
             .insert_resource(UiStates {
+                frame_time: Time::default(),
                 callback: Some(self.ui.clone()),
                 shared_viewports: self.shared_viewports,
                 root_window_seen: false,

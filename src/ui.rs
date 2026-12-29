@@ -82,9 +82,12 @@ pub(super) fn sync_window_themes(
 
 fn run_egui_pass(
     context: &egui::Context,
-    input: egui::RawInput,
+    mut input: egui::RawInput,
+    frame_time: f64,
     mut draw: impl FnMut(&egui::Context),
 ) -> egui::FullOutput {
+    // Caret blinking and animations follow elapsed time even when Bevy updates infrequently.
+    input.time = Some(frame_time);
     context.run_pass(input, |ctx| {
         let previous_theme = ctx.theme();
         let was_dark = ctx.global_style().visuals.dark_mode;
@@ -184,6 +187,8 @@ pub(super) fn run_ui(
     >,
     primary_window: Query<Entity, With<PrimaryWindow>>,
 ) {
+    states.frame_time.update();
+    let frame_time = states.frame_time.elapsed_secs_f64();
     let primary = primary_window.single().ok();
     if !states.shared_viewports {
         let UiStates {
@@ -208,7 +213,7 @@ pub(super) fn run_ui(
                 &ui.image_texture_ids,
                 ui.pixels_per_point,
                 || {
-                    run_egui_pass(&ui.context, input, |ctx| {
+                    run_egui_pass(&ui.context, input, frame_time, |ctx| {
                         ui.keyboard_capture.run(ctx, || (ui.ui)(ctx));
                     })
                 },
@@ -311,7 +316,7 @@ pub(super) fn run_ui(
         .expect("root window exists");
     let root_input = make_raw_input(root_ui, viewports);
     let root_packet = run_image_texture_frame(&context, &root_texture_ids, root_scale, || {
-        run_egui_pass(&context, root_input, |ctx| {
+        run_egui_pass(&context, root_input, frame_time, |ctx| {
             root_ui.keyboard_capture.run(ctx, || (root_ui.ui)(ctx));
         })
     });
@@ -597,7 +602,7 @@ pub(super) fn run_ui(
         let viewport_id = ui.viewport_id;
         let packet =
             run_image_texture_frame(&context, &ui.image_texture_ids, ui.pixels_per_point, || {
-                run_egui_pass(&context, input, |ctx| {
+                run_egui_pass(&context, input, frame_time, |ctx| {
                     #[cfg(not(target_arch = "wasm32"))]
                     let title_actions_width = title.map_or(0.0, |title| {
                         viewport_chrome::show_native_title_bar(
@@ -700,6 +705,7 @@ pub(super) fn run_camera_ui(
     states: Res<UiStates>,
     primary_window: Query<Entity, With<PrimaryWindow>>,
 ) {
+    let frame_time = states.frame_time.elapsed_secs_f64();
     let system_theme = primary_window
         .single()
         .ok()
@@ -737,7 +743,11 @@ pub(super) fn run_camera_ui(
             &camera_ui.context,
             &camera_ui.image_texture_ids,
             scale,
-            || run_egui_pass(&camera_ui.context, input, |ctx| (camera_ui.ui)(ctx)),
+            || {
+                run_egui_pass(&camera_ui.context, input, frame_time, |ctx| {
+                    (camera_ui.ui)(ctx)
+                })
+            },
         );
         update_texture_snapshot(
             &mut camera_ui.texture_snapshot,
@@ -804,7 +814,7 @@ mod tests {
             (egui::Theme::Dark, slider_dark, separator_dark),
         ] {
             let mut value = 0.5;
-            let output = run_egui_pass(&context, egui::RawInput::default(), |ctx| {
+            let output = run_egui_pass(&context, egui::RawInput::default(), 0.0, |ctx| {
                 ctx.set_theme(theme);
                 ctx.root_ui(|ui| {
                     ui.add(egui::Slider::new(&mut value, 0.0..=1.0).show_value(false));
@@ -822,6 +832,41 @@ mod tests {
                 has_slider && has_separator,
                 "expected the {theme:?} widget palette"
             );
+        }
+    }
+
+    #[test]
+    fn text_cursor_blinks_with_elapsed_time_between_sparse_frames() {
+        let caret_color = egui::Color32::from_rgb(240, 20, 140);
+        let id = egui::Id::unique("text cursor timing");
+
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let context = egui::Context::default();
+            context.set_theme(theme);
+            context.style_mut_of(theme, |style| {
+                let cursor = &mut style.visuals.text_cursor;
+                cursor.stroke.color = caret_color;
+                cursor.blink = true;
+                cursor.on_duration = 0.5;
+                cursor.off_duration = 0.5;
+            });
+            let mut text = String::from("Edit me");
+
+            for (time, visible) in [(0.0, true), (0.6, false), (1.1, true)] {
+                let output = run_egui_pass(&context, egui::RawInput::default(), time, |ctx| {
+                    if time == 0.0 {
+                        ctx.memory_mut(|memory| memory.request_focus(id));
+                    }
+                    ctx.root_ui(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut text).id(id));
+                    });
+                });
+                let has_caret = output.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == caret_color)
+                });
+                output.drop_without_applying_deltas();
+                assert_eq!(has_caret, visible, "{theme:?} caret visibility at {time}s");
+            }
         }
     }
 

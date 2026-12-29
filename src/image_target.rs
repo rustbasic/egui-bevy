@@ -1,7 +1,13 @@
 use super::{ImageAssetId, ImageRequests};
 use bevy::{
+    asset::AssetEventSystems,
+    camera::RenderTarget,
     platform::time::Instant,
-    render::{render_asset::RenderAssets, render_resource::TextureViewId, texture::GpuImage},
+    prelude::*,
+    render::{
+        render_asset::RenderAssets, render_resource::TextureViewId, renderer::RenderAdapter,
+        texture::GpuImage,
+    },
 };
 use egui::{ClippedPrimitive, TextureId, epaint::Primitive};
 use egui_wgpu::Renderer;
@@ -11,11 +17,6 @@ use std::{
     time::Duration,
 };
 use wgpu::{Device, TextureFormat};
-
-#[cfg(not(target_arch = "wasm32"))]
-use bevy::{
-    asset::AssetEventSystems, camera::RenderTarget, prelude::*, render::renderer::RenderAdapter,
-};
 
 const IMAGE_REUSE_WINDOW: Duration = Duration::from_secs(10);
 const MAX_IDLE_IMAGES: usize = 256;
@@ -276,17 +277,15 @@ fn is_supported(image: &GpuImage) -> bool {
             })
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn install_fallback(app: &mut App) {
     app.add_systems(
         PostUpdate,
-        use_native_srgb_targets
+        use_srgb_camera_targets
             .before(AssetEventSystems)
             .run_if(needs_srgb_target_fallback),
     );
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 fn needs_srgb_target_fallback(
     adapter: Option<Res<RenderAdapter>>,
     mut needed: Local<bool>,
@@ -304,8 +303,7 @@ fn needs_srgb_target_fallback(
     *needed
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn use_native_srgb_targets(
+fn use_srgb_camera_targets(
     targets: Query<&RenderTarget, With<Camera>>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -573,7 +571,7 @@ mod tests {
     fn promotes_only_camera_targets_with_an_alternate_srgb_view() {
         let mut app = App::new();
         app.init_resource::<Assets<Image>>()
-            .add_systems(PostUpdate, use_native_srgb_targets);
+            .add_systems(PostUpdate, use_srgb_camera_targets);
         let target_image = Image::new_target_texture(
             64,
             32,
