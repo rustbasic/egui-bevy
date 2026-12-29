@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.4]
+
+- Extend the sRGB camera texture fallback to WebGL2. When the GL adapter lacks alternate texture views, a camera target configured as `Rgba8Unorm` with an `Rgba8UnormSrgb` view uses `Rgba8UnormSrgb` as its base format.
+- Pass real elapsed time to egui so `TextEdit` carets blink at the expected rate in `LowPower` mode and with other infrequent updates.
+
 ## [0.6.3]
 
 - Add `web_render_plugin()` and `WebRenderBackend` for browser startup. A single WASM build can try WebGPU or WebGL2 first and automatically fall back to the other backend if the preferred backend cannot create a surface, adapter, or device.
@@ -136,6 +141,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.6.4]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.4
 [0.6.3]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.3
 [0.6.2]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.2
 [0.6.1]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.1
