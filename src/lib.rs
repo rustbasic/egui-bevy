@@ -61,6 +61,10 @@ pub use viewport_chrome::show_switchable_viewport;
 mod web_canvas_glyphs;
 #[cfg(target_arch = "wasm32")]
 mod web_input;
+#[cfg(target_arch = "wasm32")]
+mod web_renderer;
+#[cfg(target_arch = "wasm32")]
+pub use web_renderer::{WebRenderBackend, web_render_plugin};
 #[cfg(target_os = "windows")]
 mod windows_gl;
 #[cfg(feature = "world-asset-validation")]

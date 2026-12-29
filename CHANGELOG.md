@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.6.3]
+
+- Add `web_render_plugin()` and `WebRenderBackend` for browser startup. A single WASM build can try WebGPU or WebGL2 first and automatically fall back to the other backend if the preferred backend cannot create a surface, adapter, or device.
+- Update the [WASM 3D overlay example](examples/wasm-3d-overlay) to show the selected backend. It tries WebGPU first by default, and `?renderer=webgl2` gives WebGL2 priority.
+
 ## [0.6.2]
 
 - Include `EzStorage` in the standard egui-bevy dependency. Use `EguiBevyPlugin::with_persistence(app_id)` to enable app-scoped storage, then save and restore Serde values under keys chosen by the app.
@@ -131,6 +136,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.6.3]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.3
 [0.6.2]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.2
 [0.6.1]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.1
 [0.6.0]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.0

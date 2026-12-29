@@ -4,7 +4,7 @@ A small integration between egui and Bevy.
 
 ## Live Demo
 
-[Open the WebGPU demo](https://rustbasic.github.io/egui-bevy/)
+[Open the browser demo](https://rustbasic.github.io/egui-bevy/)
 
 ![Screenshot of the Windows 3D overlay example](egui-bevy-v022.png)
 
@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.6.0–0.6.2 | 0.38.1 | ^0.20.0 |
+| 0.6.0–0.6.3 | 0.38.1 | ^0.20.0 |
 | 0.5.0–0.5.21 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
@@ -28,7 +28,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 Starting with 0.6.0, the default Cargo features include native update modes and checked world asset spawning.
 
 ```toml
-egui-bevy = "0.6.2"
+egui-bevy = "0.6.3"
 ```
 
 To select either integration individually, set `default-features = false` and enable `winit` or `world-asset-validation` as needed.
@@ -149,11 +149,31 @@ Each renderer keeps image registrations for up to 10 seconds after they are no l
 To make a camera image interactive, allocate its rectangle with `egui::Sense::drag()`, draw the image and any overlay controls, then call `EguiImagePointerInput::from_response(&response)` on the image's response. Use `drag_motion(button)` and `wheel` for scene controls, and `hover_uv` for image-relative coordinates. A drag started on the exposed image continues across the overlay. The mouse wheel reaches the scene only over the exposed image.
 
 `examples/windows-overlay` demonstrates a 2D scene with egui. `examples/multi-window` demonstrates independent egui contexts in multiple native Bevy windows (the browser version uses one canvas). `examples/multi-viewport` demonstrates an existing Bevy window mapped with `EguiViewport`, deferred windows created by the plugin, and interactive Image targets embedded in the root viewport. `examples/split-screen` compares one rotating 3D scene through two adjustable camera viewports in one Bevy window. Its left and right camera-control windows can be moved freely and are not confined to their corresponding viewports. Both windows share a single egui context and input; they are not independent camera-specific UIs. `examples/windows-3d-overlay` demonstrates a rotating 3D cube with interactive egui controls on Windows.
-`examples/wasm-3d-overlay` is the WebGPU-only browser version. It is intended for GitHub Pages and requires a browser with WebGPU support; it does not include a WebGL2 fallback.
+
+### Browser graphics backends
+
+Starting with 0.6.3, call `web_render_plugin()` before running a WASM app to try WebGPU and WebGL2 in one build. Set the preferred backend to `WebRenderBackend::WebGpu` or `WebRenderBackend::WebGl2` and pass the same canvas selector to the helper and to Bevy's `Window::canvas`.
+
+```rust,ignore
+use egui_bevy::{WebRenderBackend, web_render_plugin};
+
+let (renderer, backend) = web_render_plugin("#bevy-canvas", WebRenderBackend::WebGpu).await?;
+app.add_plugins(egui_bevy::default_plugins().set(renderer).set(WindowPlugin {
+    primary_window: Some(Window {
+        canvas: Some("#bevy-canvas".into()),
+        ..default()
+    }),
+    ..default()
+}));
+```
+
+The helper returns the chosen backend and falls back when the preferred backend cannot create a surface, adapter, or device. It may replace the canvas on fallback, so attach your canvas event listeners after calling it. Both wgpu backends are included by egui-bevy on WASM. For apps using Bevy's own rendering pipelines, enable Bevy's `webgl2` feature (included in its standard presets) and leave its `webgpu` feature disabled to keep those pipelines WebGL2-compatible.
+
+The [WASM 3D overlay example](examples/wasm-3d-overlay) tries WebGPU first. Add `?renderer=webgl2` to the demo URL to try WebGL2 first. The page shows which backend was selected.
 
 ### App data storage
 
-`EzStorage` is included in egui-bevy 0.6.2. Use `EguiBevyPlugin::new(draw_ui).with_persistence("my-app")` to enable storage for a stable app ID. Read it as `Res<EzStorage>` in Bevy systems or call `EzStorage::from_context(ctx)` inside an egui callback. Store app settings and other Serde values under keys you choose.
+Use `EguiBevyPlugin::new(draw_ui).with_persistence("my-app")` to enable `EzStorage` for a stable app ID. Read it as `Res<EzStorage>` in Bevy systems or call `EzStorage::from_context(ctx)` inside an egui callback. Store app settings and other Serde values under keys you choose.
 
 ```rust,ignore
 let saved_theme = storage.load::<String>("theme")?;

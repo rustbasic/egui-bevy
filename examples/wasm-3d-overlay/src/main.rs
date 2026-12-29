@@ -3,6 +3,7 @@ use bevy::input::mouse::{
 };
 use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
+use bevy::render::RenderPlugin;
 use egui_bevy::{EguiBevyPlugin, EguiBevySet, EguiPointerState};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -10,6 +11,8 @@ use std::sync::{Arc, Mutex};
 #[path = "../../common/scene_material.rs"]
 mod scene_material;
 use scene_material::SceneMaterial;
+
+const CANVAS: &str = "#bevy-canvas";
 
 struct OverlayState {
     rotating: Mutex<bool>,
@@ -41,7 +44,50 @@ struct OrbitCamera {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 fn wasm_start() {
-    run_app();
+    use egui_bevy::{WebRenderBackend, web_render_plugin};
+
+    wasm_bindgen_futures::spawn_local(async {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let status = window
+            .document()
+            .and_then(|document| document.get_element_by_id("status"));
+        let prefer_gl = window
+            .location()
+            .search()
+            .ok()
+            .and_then(|query| web_sys::UrlSearchParams::new_with_str(&query).ok())
+            .and_then(|params| params.get("renderer"))
+            .as_deref()
+            == Some("webgl2");
+        let preferred = if prefer_gl {
+            WebRenderBackend::WebGl2
+        } else {
+            WebRenderBackend::WebGpu
+        };
+        match web_render_plugin(CANVAS, preferred).await {
+            Ok((renderer, backend)) => {
+                if let Some(status) = status {
+                    let label = match backend {
+                        WebRenderBackend::WebGpu => "WebGPU",
+                        WebRenderBackend::WebGl2 => "WebGL2",
+                    };
+                    status.set_text_content(Some(&format!(
+                        "Using {label}. Drag to orbit or scroll to zoom."
+                    )));
+                }
+                run_app(renderer);
+            }
+            Err(error) => {
+                web_sys::console::error_1(&error.into());
+                if let Some(status) = status {
+                    let _ = status.class_list().add_1("error");
+                    status.set_text_content(Some("Unable to start WebGPU or WebGL2."));
+                }
+            }
+        }
+    });
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -49,10 +95,10 @@ fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    run_app();
+    run_app(RenderPlugin::default());
 }
 
-fn run_app() {
+fn run_app(renderer: RenderPlugin) {
     let state = Arc::new(OverlayState {
         rotating: Mutex::new(true),
         speed: Mutex::new(0.8),
@@ -60,10 +106,10 @@ fn run_app() {
         block_camera_when_egui_uses_pointer: Mutex::new(true),
     });
     App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+        .add_plugins(DefaultPlugins.set(renderer).set(WindowPlugin {
             primary_window: Some(Window {
-                title: "egui-bevy WebGPU 3D Overlay".into(),
-                canvas: Some("#bevy-canvas".into()),
+                title: "egui-bevy 3D Overlay".into(),
+                canvas: Some(CANVAS.into()),
                 fit_canvas_to_parent: true,
                 prevent_default_event_handling: false,
                 ..default()
