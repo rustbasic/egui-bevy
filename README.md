@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.6.0–0.6.5 | 0.38.1 | ^0.20.0 |
+| 0.6.0–0.6.6 | 0.38.1 | ^0.20.0 |
 | 0.5.0–0.5.21 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
@@ -28,7 +28,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 Starting with 0.6.0, the default Cargo features include native update modes and checked world asset spawning.
 
 ```toml
-egui-bevy = "0.6.5"
+egui-bevy = "0.6.6"
 ```
 
 To select either integration individually, set `default-features = false` and enable `winit` or `world-asset-validation` as needed.
@@ -174,6 +174,16 @@ The helper returns the chosen backend and falls back when the preferred backend 
 The [WASM 3D overlay example](examples/wasm-3d-overlay) tries WebGPU first. Add `?renderer=webgl2` to the demo URL to try WebGL2 first. The page shows which backend was selected.
 
 In WASM builds, the canvas and egui-bevy's browser text input share the primary viewport's focus. This keeps `TextEdit` carets blinking while the browser input receives text. Other page controls can take focus normally.
+
+With the default `winit` feature, `request_repaint()` and `request_repaint_after()` wake Bevy on WASM. Set the browser's update mode through Bevy's `WinitSettings`.
+
+### File drag and drop
+
+Inspect `input.raw.hovered_files` and `input.raw.dropped_files` in `ui.input()` to accept files in a viewport. On desktop, the receiving window can use the dropped file's `path()` or read its contents with `bytes()`. In a browser, the primary canvas receives file drops. Use `path()` for the file name and `bytes_async()` to read its contents on demand.
+
+### Screenshots
+
+Call `ctx.request_screenshot(callback)` to capture the current viewport with the Bevy scene and egui composited together. The callback receives an `Arc<egui::ColorImage>` when the capture is ready. Embedded viewports capture their containing window. An `EguiCameraUi` captures its camera's render target.
 
 ### App data storage
 

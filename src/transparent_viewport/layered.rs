@@ -111,6 +111,10 @@ pub(crate) struct LayeredTarget {
 }
 
 impl LayeredTarget {
+    pub(crate) fn camera(&self) -> Entity {
+        self.camera
+    }
+
     pub(crate) fn new(camera: Entity, visible: bool, decorations: bool) -> Self {
         Self {
             camera,

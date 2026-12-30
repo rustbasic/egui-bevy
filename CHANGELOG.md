@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.6]
+
+- Forward file hover and drop events to egui's `RawInput` for the receiving desktop window or the primary browser canvas. Apps can read dropped files on demand with `bytes()` on desktop or `bytes_async()` on WASM.
+- Wake Bevy on WASM for immediate and delayed egui repaint requests with the default `winit` feature. Apps continue to choose their browser update mode through Bevy's `WinitSettings`.
+- Support `Context::request_screenshot()` for the composited Bevy scene and egui overlay. Embedded viewports capture their containing window, and `EguiCameraUi` captures its camera's render target.
+
 ## [0.6.5]
 
 - Keep the primary WASM viewport focused when browser keyboard focus moves from its canvas to egui-bevy's text input. This keeps `TextEdit` active and its caret blinking during text entry.
@@ -146,6 +152,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.6.6]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.6
 [0.6.5]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.5
 [0.6.4]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.4
 [0.6.3]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.3

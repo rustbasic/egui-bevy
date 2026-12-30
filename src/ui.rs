@@ -7,16 +7,15 @@ use super::web_input;
 use super::{
     AutoViewportCamera, CameraRenderStates, EguiCameraUi, EguiPointerState,
     EguiWindowPointerStates, FramePacket, RenderState, RenderStates, UiState, UiStates,
-    run_image_texture_frame,
+    run_image_texture_frame, screenshots::ScreenshotRequests,
 };
 #[cfg(not(target_arch = "wasm32"))]
-use bevy::camera::{Camera3d, RenderTarget, visibility::RenderLayers};
-#[cfg(not(target_arch = "wasm32"))]
-use bevy::window::WindowRef;
+use bevy::camera::{Camera3d, visibility::RenderLayers};
 use bevy::{
+    camera::RenderTarget,
     clipboard::Clipboard,
     prelude::*,
-    window::{PrimaryWindow, Window, WindowTheme, WindowThemeChanged},
+    window::{PrimaryWindow, Window, WindowRef, WindowTheme, WindowThemeChanged},
 };
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{
@@ -49,6 +48,8 @@ fn make_raw_input(
         viewports,
         screen_rect: screen_rect(ui.size_in_pixels, ui.pixels_per_point),
         events: std::mem::take(&mut ui.events),
+        hovered_files: ui.files.hovered.clone(),
+        dropped_files: std::mem::take(&mut ui.files.dropped),
         ..Default::default()
     }
 }
@@ -182,10 +183,12 @@ pub(super) fn run_ui(
     mut primary_pointer: ResMut<EguiPointerState>,
     mut clipboard: ResMut<Clipboard>,
     mut windows: Query<&mut Window>,
+    mut screenshots: ResMut<ScreenshotRequests>,
     #[cfg(not(target_arch = "wasm32"))] native_titles: Query<&NativeTitleBar>,
     #[cfg(target_os = "windows")] mut layered_targets: Query<
         &mut super::transparent_viewport::LayeredTarget,
     >,
+    #[cfg(target_os = "windows")] camera_targets: Query<&RenderTarget, With<Camera>>,
     primary_window: Query<Entity, With<PrimaryWindow>>,
 ) {
     states.frame_time.update();
@@ -220,6 +223,19 @@ pub(super) fn run_ui(
                 },
             );
             ui.cursor_icon = packet.output.platform_output.cursor_icon;
+            screenshots.collect(&packet.output.viewport_output, primary, |id| {
+                (id == ui.viewport_id)
+                    .then_some(*entity)
+                    .and_then(|entity| {
+                        screenshot_window_target(
+                            entity,
+                            #[cfg(target_os = "windows")]
+                            &layered_targets,
+                            #[cfg(target_os = "windows")]
+                            &camera_targets,
+                        )
+                    })
+            });
             #[cfg(not(target_arch = "wasm32"))]
             super::viewport_commands::queue_viewport_commands(
                 &mut commands,
@@ -646,7 +662,6 @@ pub(super) fn run_ui(
         outputs.push((*entity, packet, pointer));
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     {
         let mut viewport_windows: BTreeMap<_, _> = states
             .windows
@@ -662,6 +677,17 @@ pub(super) fn run_ui(
 
         // Root and deferred callbacks can both issue commands for any native viewport.
         for (_, packet, _) in &outputs {
+            screenshots.collect(&packet.output.viewport_output, Some(primary), |id| {
+                let entity = *viewport_windows.get(&id)?;
+                screenshot_window_target(
+                    entity,
+                    #[cfg(target_os = "windows")]
+                    &layered_targets,
+                    #[cfg(target_os = "windows")]
+                    &camera_targets,
+                )
+            });
+            #[cfg(not(target_arch = "wasm32"))]
             super::viewport_commands::queue_viewport_commands(
                 &mut commands,
                 &packet.output.viewport_output,
@@ -700,20 +726,34 @@ pub(super) fn run_ui(
     shared_textures.clear();
 }
 
+fn screenshot_window_target(
+    window: Entity,
+    #[cfg(target_os = "windows")] layered_targets: &Query<
+        &mut super::transparent_viewport::LayeredTarget,
+    >,
+    #[cfg(target_os = "windows")] camera_targets: &Query<&RenderTarget, With<Camera>>,
+) -> Option<RenderTarget> {
+    #[cfg(target_os = "windows")]
+    if let Ok(target) = layered_targets.get(window) {
+        return camera_targets.get(target.camera()).ok().cloned();
+    }
+    Some(RenderTarget::Window(WindowRef::Entity(window)))
+}
+
 pub(super) fn run_camera_ui(
-    mut cameras: Query<(Entity, &Camera, &mut EguiCameraUi)>,
+    mut cameras: Query<(Entity, &Camera, Option<&RenderTarget>, &mut EguiCameraUi)>,
     mut camera_render_states: ResMut<CameraRenderStates>,
+    mut screenshots: ResMut<ScreenshotRequests>,
     states: Res<UiStates>,
     primary_window: Query<Entity, With<PrimaryWindow>>,
 ) {
     let frame_time = states.frame_time.elapsed_secs_f64();
-    let system_theme = primary_window
-        .single()
-        .ok()
+    let primary = primary_window.single().ok();
+    let system_theme = primary
         .and_then(|entity| states.windows.get(&entity))
         .and_then(|ui| ui.system_theme);
     let mut render_states = BTreeMap::new();
-    for (entity, camera, mut camera_ui) in &mut cameras {
+    for (entity, camera, target, mut camera_ui) in &mut cameras {
         let Some(size) = camera.physical_viewport_size() else {
             continue;
         };
@@ -750,6 +790,11 @@ pub(super) fn run_camera_ui(
                 })
             },
         );
+        if let Some(target) = target {
+            screenshots.collect(&packet.output.viewport_output, primary, |id| {
+                (id == egui::ViewportId::ROOT).then(|| target.clone())
+            });
+        }
         update_texture_snapshot(
             &mut camera_ui.texture_snapshot,
             &packet.output.textures_delta,
@@ -873,6 +918,70 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn dropped_files_reach_only_the_receiving_window_once() {
+        use super::*;
+        use bevy::{
+            input::{InputPlugin, touch::TouchInput},
+            window::{CursorLeft, CursorMoved, FileDragAndDrop, Ime},
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("dropped.txt");
+        std::fs::write(&path, b"file contents").unwrap();
+        let mut app = App::new();
+        app.add_plugins(InputPlugin)
+            .add_message::<CursorMoved>()
+            .add_message::<CursorLeft>()
+            .add_message::<Ime>()
+            .add_message::<TouchInput>()
+            .add_message::<FileDragAndDrop>()
+            .init_resource::<Clipboard>()
+            .init_resource::<EguiWindowPointerStates>()
+            .init_resource::<RenderStates>()
+            .insert_resource(UiStates {
+                callback: Some(Arc::new(|_| {})),
+                ..Default::default()
+            })
+            .add_systems(
+                Update,
+                (crate::input::collect_input, crate::file_input::collect).chain(),
+            );
+        let other = app
+            .world_mut()
+            .spawn((Window::default(), PrimaryWindow))
+            .id();
+        let target = app.world_mut().spawn(Window::default()).id();
+        let input_for = |app: &mut App, entity| {
+            let mut states = app.world_mut().resource_mut::<UiStates>();
+            make_raw_input(states.windows.get_mut(&entity).unwrap(), Default::default())
+        };
+
+        app.world_mut().write_message(FileDragAndDrop::HoveredFile {
+            window: target,
+            path_buf: path.clone(),
+        });
+        app.update();
+        assert_eq!(
+            input_for(&mut app, target).hovered_files[0].path.as_ref(),
+            Some(&path)
+        );
+        assert!(input_for(&mut app, other).hovered_files.is_empty());
+
+        app.world_mut().write_message(FileDragAndDrop::DroppedFile {
+            window: target,
+            path_buf: path.clone(),
+        });
+        app.update();
+        let dropped = input_for(&mut app, target);
+        assert!(dropped.hovered_files.is_empty());
+        assert_eq!(dropped.dropped_files[0].path(), path);
+        assert_eq!(dropped.dropped_files[0].bytes().unwrap(), b"file contents");
+        assert!(input_for(&mut app, target).dropped_files.is_empty());
+        assert!(input_for(&mut app, other).dropped_files.is_empty());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn shared_viewports_follow_root_system_theme_and_respect_explicit_override() {
         use super::*;
         use bevy::{
@@ -910,6 +1019,7 @@ mod tests {
             .init_resource::<EguiPointerState>()
             .init_resource::<EguiWindowPointerStates>()
             .init_resource::<RenderStates>()
+            .init_resource::<ScreenshotRequests>()
             .insert_resource(UiStates {
                 callback: Some(callback),
                 shared_viewports: true,

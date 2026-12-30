@@ -163,6 +163,7 @@ mod tests {
             .init_resource::<EguiPointerState>()
             .init_resource::<EguiWindowPointerStates>()
             .init_resource::<RenderStates>()
+            .init_resource::<crate::screenshots::ScreenshotRequests>()
             .insert_resource(UiStates {
                 callback: Some(callback),
                 shared_viewports: true,
