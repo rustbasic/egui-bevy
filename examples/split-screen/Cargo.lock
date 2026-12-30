@@ -2571,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "egui-bevy"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "bevy",
  "bevy_winit",
@@ -2580,6 +2580,7 @@ dependencies = [
  "egui_system_font_provider",
  "raw-window-handle",
  "ron",
+ "send_wrapper",
  "serde",
  "tempfile",
  "wasm-bindgen",

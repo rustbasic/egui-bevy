@@ -33,6 +33,7 @@ use std::{
 mod cursor;
 mod ez_storage;
 pub use ez_storage::EzStorage;
+mod file_input;
 #[cfg(not(target_arch = "wasm32"))]
 mod gl_pbr;
 #[cfg(all(feature = "gl-pbr", not(target_arch = "wasm32")))]
@@ -45,6 +46,7 @@ mod pointer;
 pub use pointer::{EguiImagePointerInput, EguiWindowPointerInput, EguiWindowPointerInputs};
 #[cfg(not(target_arch = "wasm32"))]
 mod render_log;
+mod screenshots;
 #[cfg(not(target_arch = "wasm32"))]
 pub use render_log::{gl_shadow_view_log_layer, render_log_layer};
 #[cfg(not(target_arch = "wasm32"))]
@@ -64,6 +66,8 @@ mod web_canvas_glyphs;
 mod web_input;
 #[cfg(target_arch = "wasm32")]
 mod web_renderer;
+#[cfg(all(feature = "winit", target_arch = "wasm32"))]
+mod web_repaint;
 #[cfg(target_arch = "wasm32")]
 pub use web_renderer::{WebRenderBackend, web_render_plugin};
 #[cfg(target_os = "windows")]
@@ -571,6 +575,7 @@ struct UiState {
     ui: Arc<UiCallback>,
     events: Vec<egui::Event>,
     pending_clipboard_read: Option<bevy::clipboard::ClipboardRead>,
+    files: file_input::FileInput,
     cursor: Option<egui::Pos2>,
     cursor_icon: egui::CursorIcon,
     last_mouse_cursor: Option<egui::Pos2>,
@@ -621,6 +626,8 @@ struct UiStates {
     storage: Option<EzStorage>,
     #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
     repaint: Option<update_mode::RepaintSignal>,
+    #[cfg(all(feature = "winit", target_arch = "wasm32"))]
+    repaint: Option<web_repaint::RepaintSignal>,
     windows: BTreeMap<Entity, UiState>,
     texture_snapshot: HashMap<egui::TextureId, Vec<egui::epaint::ImageDelta>>,
     window_texture_snapshots:
@@ -709,7 +716,7 @@ impl Plugin for EguiBevyPlugin {
                 root_window_seen: false,
                 shared_context: self.shared_viewports.then(|| create_context(true)),
                 storage,
-                #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+                #[cfg(feature = "winit")]
                 repaint: None,
                 windows: BTreeMap::new(),
                 texture_snapshot: HashMap::new(),
@@ -719,17 +726,21 @@ impl Plugin for EguiBevyPlugin {
             })
             .insert_resource(RenderStates::default())
             .insert_resource(CameraRenderStates::default())
+            .init_resource::<screenshots::ScreenshotRequests>()
             .add_plugins(ExtractResourcePlugin::<RenderStates>::default())
             .add_plugins(ExtractResourcePlugin::<CameraRenderStates>::default())
             .add_systems(Update, ui::cleanup_auto_viewport_cameras);
 
         #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
         update_mode::install(app, self.update_mode);
+        #[cfg(all(feature = "winit", target_arch = "wasm32"))]
+        web_repaint::install(app);
 
         app.add_systems(
             Update,
             (
                 input::collect_input,
+                file_input::collect,
                 ui::sync_window_themes,
                 ui::run_ui,
                 ui::run_camera_ui,
@@ -741,11 +752,14 @@ impl Plugin for EguiBevyPlugin {
                 .in_set(EguiBevySet::RunUi),
         );
         app.add_message::<bevy::window::WindowThemeChanged>();
+        #[cfg(not(target_arch = "wasm32"))]
+        app.add_message::<bevy::window::FileDragAndDrop>();
         app.add_systems(
             PreUpdate,
             input::block_pre_update_input.after(bevy::input::InputSystems),
         );
         app.add_systems(PostUpdate, cursor::apply_window_cursors);
+        app.add_systems(Last, screenshots::capture_requested_targets);
 
         let render_app = app
             .get_sub_app_mut(RenderApp)

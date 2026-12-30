@@ -173,7 +173,7 @@ pub(super) fn collect_input(
     let shared_context = states.shared_context.clone();
     let shared_viewports = states.shared_viewports;
     let storage = states.storage.clone();
-    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+    #[cfg(feature = "winit")]
     let repaint = states.repaint.clone();
     for (entity, viewport_id, size, scale, cursor, focused) in &window_info {
         let texture_snapshot = Arc::new(if shared_viewports {
@@ -188,7 +188,7 @@ pub(super) fn collect_input(
         states.windows.entry(*entity).or_insert_with(|| {
             let context = shared_context.clone().unwrap_or_else(|| {
                 let context = create_context(false);
-                #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+                #[cfg(feature = "winit")]
                 if let Some(repaint) = &repaint {
                     repaint.attach(&context);
                 }
@@ -203,6 +203,7 @@ pub(super) fn collect_input(
                 ui: callback.clone(),
                 events: Vec::new(),
                 pending_clipboard_read: None,
+                files: Default::default(),
                 cursor: None,
                 cursor_icon: egui::CursorIcon::Default,
                 last_mouse_cursor: None,
