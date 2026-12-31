@@ -1,4 +1,4 @@
-//! Shared diffuse material for quick startup in the 3D examples.
+//! Diffuse material for quick startup in the viewport scenes.
 
 use bevy::{
     asset::{load_internal_asset, uuid_handle},

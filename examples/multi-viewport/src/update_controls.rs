@@ -5,11 +5,11 @@ use std::{
     time::Duration,
 };
 
-const MODES: [(UpdateMode, &str); 4] = [
-    (UpdateMode::Inherit, "Inherit"),
-    (UpdateMode::Continuous, "Continuous"),
-    (UpdateMode::Reactive, "Reactive"),
-    (UpdateMode::LowPower, "LowPower"),
+const MODES: [(UpdateMode, &str, &str); 4] = [
+    (UpdateMode::Inherit, "Inherit", "inherit"),
+    (UpdateMode::Continuous, "Continuous", "continuous"),
+    (UpdateMode::Reactive, "Reactive", "reactive"),
+    (UpdateMode::LowPower, "LowPower", "low-power"),
 ];
 
 #[derive(Clone, Resource)]
@@ -39,19 +39,38 @@ impl UpdateControls {
             .add_systems(Update, sync_update_controls.after(EguiBevySet::RunUi));
     }
 
+    pub(super) fn parse_mode(argument: &str) -> Option<UpdateMode> {
+        MODES
+            .iter()
+            .find(|(_, _, name)| *name == argument)
+            .map(|(mode, _, _)| *mode)
+    }
+
+    pub(super) fn selected(&self) -> UpdateMode {
+        self.0.lock().unwrap().selected
+    }
+
+    pub(super) fn argument(&self) -> &'static str {
+        let selected = self.selected();
+        MODES
+            .iter()
+            .find(|(mode, _, _)| *mode == selected)
+            .map_or("inherit", |(_, _, name)| *name)
+    }
+
     pub(super) fn show(&self, ui: &mut egui::Ui) {
         let mut display = self.0.lock().unwrap();
         ui.horizontal_wrapped(|ui| {
             ui.label("Update mode");
             let selected_label = MODES
                 .iter()
-                .find(|(mode, _)| *mode == display.selected)
-                .map_or("Inherit", |(_, label)| *label);
+                .find(|(mode, _, _)| *mode == display.selected)
+                .map_or("Inherit", |(_, label, _)| *label);
             let previous = display.selected;
             egui::ComboBox::from_id_salt("update-mode")
                 .selected_text(selected_label)
                 .show_ui(ui, |ui| {
-                    for (mode, label) in MODES {
+                    for (mode, label, _) in MODES {
                         ui.selectable_value(&mut display.selected, mode, label);
                     }
                 });

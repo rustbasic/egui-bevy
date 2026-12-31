@@ -3,13 +3,13 @@ use bevy::{camera::visibility::RenderLayers, prelude::*, render::render_resource
 use egui_bevy::show_switchable_viewport;
 use egui_bevy::{
     EguiBevyPlugin, EguiBevySet, EguiImagePointerInput, EguiViewport, EguiWindowKeyboardInputs,
-    EguiWindowPointerInputs, EzStorage, RenderBackend, ViewportDisplayMode,
-    render_plugin_with_backend, request_image_texture, show_viewport_deferred_with_mode,
-    show_window_in_ui,
+    EguiWindowPointerInputs, EzStorage, ViewportDisplayMode, render_plugin_with_backend,
+    request_image_texture, show_viewport_deferred_with_mode, show_window_in_ui,
 };
 use std::sync::{Arc, Mutex};
 
-#[path = "../../common/scene_material.rs"]
+#[cfg(not(target_arch = "wasm32"))]
+mod native_controls;
 mod scene_material;
 use scene_material::SceneMaterial;
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,23 +25,14 @@ fn wasm_start() {
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-fn main() -> Result<(), &'static str> {
-    use egui_bevy::UpdateMode;
-
-    let mode = match std::env::args().nth(1).as_deref() {
-        None | Some("--update-mode=inherit") => UpdateMode::Inherit,
-        Some("--update-mode=continuous") => UpdateMode::Continuous,
-        Some("--update-mode=reactive") => UpdateMode::Reactive,
-        Some("--update-mode=low-power") => UpdateMode::LowPower,
-        Some(_) => {
-            return Err("Use --update-mode=inherit|continuous|reactive|low-power");
-        }
-    };
-    run_app(mode);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let controls = native_controls::NativeControls::from_args()?;
+    run_app(controls.clone());
+    controls.restart_if_requested()?;
     Ok(())
 }
 
-fn run_app(#[cfg(not(target_arch = "wasm32"))] mode: egui_bevy::UpdateMode) {
+fn run_app(#[cfg(not(target_arch = "wasm32"))] controls: native_controls::NativeControls) {
     let viewport_ids = [
         mapped_viewport(),
         automatic_viewport(),
@@ -57,9 +48,11 @@ fn run_app(#[cfg(not(target_arch = "wasm32"))] mode: egui_bevy::UpdateMode) {
     let viewport_texts = ViewportTexts::default();
     let ui_viewport_texts = viewport_texts.clone();
     #[cfg(not(target_arch = "wasm32"))]
-    let update_controls = update_controls::UpdateControls::new(mode);
+    let ui_controls = controls.clone();
     #[cfg(not(target_arch = "wasm32"))]
-    let ui_update_controls = update_controls.clone();
+    let backend = controls.backend;
+    #[cfg(target_arch = "wasm32")]
+    let backend = egui_bevy::RenderBackend::Default;
     let plugin = EguiBevyPlugin::new(move |ctx| {
         show_ui(
             ctx,
@@ -69,18 +62,18 @@ fn run_app(#[cfg(not(target_arch = "wasm32"))] mode: egui_bevy::UpdateMode) {
             ui_viewport_texts.clone(),
             ui_mapped_visibility.clone(),
             #[cfg(not(target_arch = "wasm32"))]
-            &ui_update_controls,
+            &ui_controls,
         )
     })
     .with_shared_viewports()
     .with_persistence("egui-bevy-multi-viewport");
     #[cfg(not(target_arch = "wasm32"))]
-    let plugin = plugin.with_update_mode(mode);
+    let plugin = plugin.with_update_mode(controls.update.selected());
 
     let mut app = App::new();
     app.add_plugins(
-        DefaultPlugins
-            .set(render_plugin_with_backend(RenderBackend::Default))
+        egui_bevy::default_plugins()
+            .set(render_plugin_with_backend(backend))
             .set(WindowPlugin {
                 primary_window: Some(Window {
                     title: "egui-bevy multi-viewport root".into(),
@@ -113,7 +106,7 @@ fn run_app(#[cfg(not(target_arch = "wasm32"))] mode: egui_bevy::UpdateMode) {
     )
     .add_systems(Update, sync_viewport_visibility.after(EguiBevySet::RunUi));
     #[cfg(not(target_arch = "wasm32"))]
-    update_controls.install(&mut app);
+    controls.install(&mut app);
     app.run();
 }
 
@@ -122,7 +115,7 @@ fn show_root_viewport(
     #[cfg(not(target_arch = "wasm32"))] viewport_ids: [egui::ViewportId; 3],
     deferred_viewport_open: &mut [bool; 3],
     image_target_open: &mut [bool; 3],
-    #[cfg(not(target_arch = "wasm32"))] update_controls: &update_controls::UpdateControls,
+    #[cfg(not(target_arch = "wasm32"))] controls: &native_controls::NativeControls,
 ) {
     initialize_theme(ctx);
     egui::Window::new("Root Viewport").show(ctx, |ui| {
@@ -130,7 +123,7 @@ fn show_root_viewport(
             .id_salt("root-viewport-controls")
             .show(ui, |ui| {
                 #[cfg(not(target_arch = "wasm32"))]
-                update_controls.show(ui);
+                controls.show(ui);
                 ui.horizontal(|ui| {
                     ui.label("Theme");
                     egui::widgets::global_theme_preference_buttons(ui);
@@ -396,7 +389,7 @@ fn show_ui(
     image_targets: Arc<Mutex<Option<ImageTargets>>>,
     viewport_texts: ViewportTexts,
     mapped_visibility: Arc<Mutex<SharedViewportVisibility>>,
-    #[cfg(not(target_arch = "wasm32"))] update_controls: &update_controls::UpdateControls,
+    #[cfg(not(target_arch = "wasm32"))] controls: &native_controls::NativeControls,
 ) {
     let mut deferred_viewport_open = viewport_ids.map(|viewport_id| {
         let open_id = egui::Id::from(viewport_id).with("deferred_viewport_open");
@@ -435,7 +428,7 @@ fn show_ui(
         &mut deferred_viewport_open,
         &mut image_target_open,
         #[cfg(not(target_arch = "wasm32"))]
-        update_controls,
+        controls,
     );
     let targets = image_targets.lock().unwrap().clone();
     #[cfg(not(target_arch = "wasm32"))]

@@ -3,10 +3,6 @@
 
 **/.cargo/
 
-# Cargo.lock is ignored for this library and the standalone WASM example.
-/Cargo.lock
-/examples/wasm-3d-overlay/Cargo.lock
-
 # Rustfmt backup files
 **/*.rs.bk
 

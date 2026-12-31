@@ -17,15 +17,25 @@ Select **Open Transparent Preview** in the Root Viewport to show the green cube 
 
 ## Run natively
 
-From this directory, run:
+Run the example from the repository root.
 
 ```sh
-cargo run
+cargo run -p multi-viewport
 ```
 
 Use **Update mode** at the top of the Root Viewport to switch presets while the example runs. The **updates/s** reading counts Bevy app updates over roughly one second. Move the pointer away from the windows and watch the rotating cubes to compare the idle cadence of **Continuous**, **Reactive**, and **LowPower**.
 
-The `--update-mode` command-line argument sets the startup mode. It accepts `inherit` (the default), `continuous`, `reactive`, and `low-power`. With an explicit preset, minimize the root and all open Deferred Viewports to try the all-minimized low-power behavior. Restore any window to resume the chosen cadence.
+The `--update-mode` command-line argument sets the startup mode. Use `--update-mode=inherit` (the default), `--update-mode=continuous`, `--update-mode=reactive`, or `--update-mode=low-power`. With an explicit preset, minimize the root and all open Deferred Viewports to try the all-minimized low-power behavior. Restore any window to resume the chosen cadence.
+
+Choose a **Graphics backend** in the Root Viewport to restart the example with that backend. You can also select it at startup. The default uses the platform backend and honors `WGPU_BACKEND`.
+
+```sh
+cargo run -p multi-viewport -- --backend dx12
+cargo run -p multi-viewport -- --backend vulkan
+cargo run -p multi-viewport -- --backend gl --update-mode=reactive
+```
+
+DX12 is available on Windows. The macOS menu offers Metal. Bevy logs the selected adapter at startup.
 
 ## Run in a browser with Trunk
 

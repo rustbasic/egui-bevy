@@ -6,7 +6,7 @@ A small integration between egui and Bevy.
 
 [Open the browser demo](https://rustbasic.github.io/egui-bevy/)
 
-![Screenshot of the Windows 3D overlay example](egui-bevy-v022.png)
+![egui over a Bevy 3D scene](egui-bevy-v022.png)
 
 ## Showcase
 
@@ -150,7 +150,23 @@ Each renderer keeps image registrations for up to 10 seconds after they are no l
 
 To make a camera image interactive, allocate its rectangle with `egui::Sense::drag()`, draw the image and any overlay controls, then call `EguiImagePointerInput::from_response(&response)` on the image's response. Use `drag_motion(button)` and `wheel` for scene controls, and `hover_uv` for image-relative coordinates. A drag started on the exposed image continues across the overlay. The mouse wheel reaches the scene only over the exposed image.
 
-`examples/windows-overlay` demonstrates a 2D scene with egui. `examples/multi-window` demonstrates independent egui contexts in multiple native Bevy windows (the browser version uses one canvas). `examples/multi-viewport` demonstrates an existing Bevy window mapped with `EguiViewport`, deferred windows created by the plugin, and interactive Image targets embedded in the root viewport. `examples/split-screen` compares one rotating 3D scene through two adjustable camera viewports in one Bevy window. Its left and right camera-control windows can be moved freely and are not confined to their corresponding viewports. Both windows share a single egui context and input; they are not independent camera-specific UIs. `examples/windows-3d-overlay` demonstrates a rotating 3D cube with interactive egui controls on Windows.
+### Running the examples
+
+Run these commands from the repository root. All three examples share the workspace's `Cargo.lock` and `target/` directory.
+
+- `cargo run -p egui-bevy-windows-overlay` draws egui on a simple 2D Bevy scene. [2D overlay example](examples/windows-overlay)
+- `cargo run -p multi-viewport` shows mapped and automatic Deferred Viewports, interactive Image targets, transparency, and UI state restoration. The root menu also selects the native graphics backend. [Multi-viewport example](examples/multi-viewport)
+- `cargo run -p egui-bevy-wasm-3d-overlay` draws egui on a 3D scene on desktop. For the browser version, run `trunk serve` from the example directory and use `?renderer=webgl2` to try WebGL2 first. [3D overlay example](examples/wasm-3d-overlay)
+
+To use independent egui contexts in two native Bevy windows, install `EguiBevyPlugin::new(draw_ui)` and give each window a camera. In a startup system, the default camera targets the primary window.
+
+```rust,ignore
+use bevy::{camera::RenderTarget, prelude::*, window::WindowRef};
+
+let secondary = commands.spawn(Window::default()).id();
+commands.spawn(Camera2d);
+commands.spawn((Camera2d, RenderTarget::Window(WindowRef::Entity(secondary))));
+```
 
 ### Browser graphics backends
 
