@@ -1,4 +1,6 @@
 use std::time::Duration;
+#[cfg(target_arch = "wasm32")]
+use std::{cell::RefCell, rc::Rc};
 
 use bevy::{app::OnAppExitSystems, platform::time::Instant, prelude::*, window::PrimaryWindow};
 use serde::{Deserialize, Serialize};
@@ -21,6 +23,12 @@ struct SavedUiState {
 }
 
 pub(super) fn install(app: &mut App) {
+    #[cfg(target_arch = "wasm32")]
+    // Register before the Winit event loop can install its own pagehide handler.
+    if let Some(page_save) = PageSave::new(app.world().resource::<EzStorage>().clone()) {
+        app.world_mut().insert_non_send(page_save);
+    }
+
     app.init_resource::<UiPersistence>().add_systems(
         Update,
         restore_root_memory
@@ -38,10 +46,7 @@ fn restore_root_memory(
     primary: Query<Entity, With<PrimaryWindow>>,
     storage: Res<EzStorage>,
     mut persistence: ResMut<UiPersistence>,
-    #[cfg(target_arch = "wasm32")] _main_thread: bevy::ecs::system::NonSendMarker,
-    #[cfg(target_arch = "wasm32")] mut page_save: Local<
-        Option<send_wrapper::SendWrapper<PageSave>>,
-    >,
+    #[cfg(target_arch = "wasm32")] page_save: Option<NonSend<PageSave>>,
 ) {
     let Some(context) = primary
         .single()
@@ -64,9 +69,8 @@ fn restore_root_memory(
     persistence.context = Some(context.clone());
     persistence.last_save = Some(Instant::now());
     #[cfg(target_arch = "wasm32")]
-    {
-        *page_save =
-            PageSave::new(context.clone(), (*storage).clone()).map(send_wrapper::SendWrapper::new);
+    if let Some(page_save) = page_save {
+        page_save.context.replace(Some(context.clone()));
     }
 }
 
@@ -128,22 +132,45 @@ fn save(
 #[cfg(target_arch = "wasm32")]
 struct PageSave {
     window: web_sys::Window,
-    callback: wasm_bindgen::closure::Closure<dyn FnMut()>,
+    document: web_sys::Document,
+    context: Rc<RefCell<Option<egui::Context>>>,
+    callback: wasm_bindgen::closure::Closure<dyn FnMut(web_sys::Event)>,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl PageSave {
-    fn new(context: egui::Context, storage: EzStorage) -> Option<Self> {
+    fn new(storage: EzStorage) -> Option<Self> {
         use wasm_bindgen::{JsCast, closure::Closure};
 
         let window = web_sys::window()?;
-        // Browser reloads and navigation can occur without a Bevy AppExit.
-        let callback =
-            Closure::wrap(Box::new(move || save_memory(&context, &storage)) as Box<dyn FnMut()>);
-        window
-            .add_event_listener_with_callback("pagehide", callback.as_ref().unchecked_ref())
+        let document = window.document()?;
+        let context = Rc::new(RefCell::new(None));
+        let callback_context = Rc::clone(&context);
+        let callback_document = document.clone();
+        let callback = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+            if (event.type_() == "pagehide" || callback_document.hidden())
+                && let Some(context) = callback_context.borrow().as_ref()
+            {
+                save_memory(context, &storage);
+            }
+        });
+        let page_save = Self {
+            window,
+            document,
+            context,
+            callback,
+        };
+        let listener = page_save.callback.as_ref().unchecked_ref();
+        // Save when the page is hidden, before the browser can suspend or unload it.
+        page_save
+            .document
+            .add_event_listener_with_callback("visibilitychange", listener)
             .ok()?;
-        Some(Self { window, callback })
+        page_save
+            .window
+            .add_event_listener_with_callback("pagehide", listener)
+            .ok()?;
+        Some(page_save)
     }
 }
 
@@ -152,9 +179,12 @@ impl Drop for PageSave {
     fn drop(&mut self) {
         use wasm_bindgen::JsCast;
 
-        let _ = self.window.remove_event_listener_with_callback(
-            "pagehide",
-            self.callback.as_ref().unchecked_ref(),
-        );
+        let listener = self.callback.as_ref().unchecked_ref();
+        let _ = self
+            .document
+            .remove_event_listener_with_callback("visibilitychange", listener);
+        let _ = self
+            .window
+            .remove_event_listener_with_callback("pagehide", listener);
     }
 }
