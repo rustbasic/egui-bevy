@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native_controls;
+mod platform_controls;
 mod scene_material;
 use scene_material::SceneMaterial;
 #[cfg(not(target_arch = "wasm32"))]
@@ -128,6 +129,7 @@ fn show_root_viewport(
                     ui.label("Theme");
                     egui::widgets::global_theme_preference_buttons(ui);
                 });
+                platform_controls::show(ui);
                 ui.separator();
                 show_viewport_contents(
                     ui,
@@ -204,6 +206,8 @@ fn show_root_viewport(
                 }
             });
     });
+    #[cfg(not(target_arch = "wasm32"))]
+    platform_controls::confirm_close(ctx);
 }
 
 fn initialize_theme(ctx: &egui::Context) {
@@ -564,6 +568,8 @@ fn show_ui(
                         #[cfg(not(target_arch = "wasm32"))]
                         show_native_window_controls(ui, deferred_title);
                     });
+                    #[cfg(not(target_arch = "wasm32"))]
+                    platform_controls::confirm_close(ui.ctx());
                 }
             };
             #[cfg(not(target_arch = "wasm32"))]
@@ -661,6 +667,7 @@ fn show_transparent_preview(context: &egui::Context, image: Option<Handle<Image>
                 }
                 show_native_window_controls(ui, TITLE);
             });
+            platform_controls::confirm_close(ui.ctx());
         },
     );
     context.data_mut(|data| {

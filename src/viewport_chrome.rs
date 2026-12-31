@@ -128,7 +128,9 @@ pub fn show_switchable_viewport(
                 } else {
                     rect
                 };
-                paint_title_bar(ui, title_rect, &title, viewport_id, buttons);
+                paint_title_bar(ui, title_rect, &title, viewport_id, buttons, || {
+                    send_action(context, viewport_id, TitleAction::Close);
+                });
                 if !collapsed {
                     ui.separator();
                 }
@@ -207,7 +209,7 @@ pub(super) fn show_native_title_bar(
     height: f32,
     buttons: TitleButtons,
     native_caption_drag: bool,
-) -> f32 {
+) -> (f32, bool) {
     let viewport = context.viewport_rect();
     egui::Area::new(Id::from(viewport_id).with("egui-bevy-title-bar"))
         .order(egui::Order::Foreground)
@@ -220,7 +222,10 @@ pub(super) fn show_native_title_bar(
             // Layered windows receive pointer input over the painted title bar.
             ui.painter()
                 .rect_filled(rect, 0.0, ui.visuals().window_fill().to_opaque());
-            let drag_rect = paint_title_bar(ui, rect, title, viewport_id, buttons);
+            let mut close_requested = false;
+            let drag_rect = paint_title_bar(ui, rect, title, viewport_id, buttons, || {
+                close_requested = true;
+            });
             if !native_caption_drag
                 && ui
                     .interact(
@@ -232,7 +237,7 @@ pub(super) fn show_native_title_bar(
             {
                 context.send_viewport_cmd(egui::ViewportCommand::StartDrag);
             }
-            rect.max.x - drag_rect.max.x
+            (rect.max.x - drag_rect.max.x, close_requested)
         })
         .inner
 }
@@ -398,6 +403,7 @@ fn paint_title_bar(
     title: &str,
     viewport_id: ViewportId,
     buttons: TitleButtons,
+    on_close: impl FnOnce(),
 ) -> egui::Rect {
     const GAP: f32 = 4.0;
     let count = u32::from(buttons.close)
@@ -426,7 +432,7 @@ fn paint_title_bar(
                     .line_segment([center - offset, center + offset], stroke);
             }
             if response.clicked() {
-                send_action(ui.ctx(), viewport_id, TitleAction::Close);
+                on_close();
             }
         }
         if let Some(mode) = buttons.switch_to {
@@ -714,6 +720,7 @@ mod tests {
                         "Preview",
                         viewport,
                         buttons,
+                        || send_action(&context, viewport, TitleAction::Close),
                     );
                 },
             );

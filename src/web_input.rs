@@ -16,6 +16,7 @@ struct WebInput {
     // Keep the closures alive for as long as their DOM event listeners are registered.
     _listeners: Vec<Closure<dyn FnMut(Event)>>,
     canvas: Option<HtmlCanvasElement>,
+    context: Option<egui::Context>,
     ime_enabled: bool,
     composing: Rc<Cell<bool>>,
     suppress_composition_end: Rc<Cell<bool>>,
@@ -205,10 +206,40 @@ pub(crate) fn install() {
             }
         });
 
+        add_listener(&input, "paste", &mut listeners, move |event| {
+            let Some(data) = event
+                .dyn_ref::<web_sys::ClipboardEvent>()
+                .and_then(web_sys::ClipboardEvent::clipboard_data)
+            else {
+                return;
+            };
+            if let Ok(text) = data.get_data("text/plain")
+                && !text.is_empty()
+            {
+                event.prevent_default();
+                deliver_paste(egui::Event::Paste(text));
+                return;
+            }
+            let files = data.files();
+            if let Some(file) = files.and_then(|files| {
+                (0..files.length())
+                    .filter_map(|index| files.item(index))
+                    .find(|file| file.type_().starts_with("image/"))
+            }) {
+                event.prevent_default();
+                wasm_bindgen_futures::spawn_local(async move {
+                    if let Some(event) = super::web_clipboard::image_event(file.into()).await {
+                        deliver_paste(event);
+                    }
+                });
+            }
+        });
+
         *slot.borrow_mut() = Some(WebInput {
             input,
             _listeners: listeners,
             canvas: None,
+            context: None,
             ime_enabled: false,
             composing,
             suppress_composition_end,
@@ -218,7 +249,12 @@ pub(crate) fn install() {
     });
 }
 
-pub(crate) fn take_events() -> Vec<egui::Event> {
+pub(crate) fn take_events(context: &egui::Context) -> Vec<egui::Event> {
+    INPUT.with(|slot| {
+        if let Some(input) = slot.borrow_mut().as_mut() {
+            input.context = Some(context.clone());
+        }
+    });
     EVENTS.with(|events| std::mem::take(&mut *events.borrow_mut()))
 }
 
@@ -320,6 +356,22 @@ fn push_event(event: egui::Event) {
     EVENTS.with(|events| events.borrow_mut().push(event));
 }
 
+pub(super) fn request_paste() {
+    super::web_clipboard::request_paste(deliver_paste);
+}
+
+fn deliver_paste(event: egui::Event) {
+    push_event(event);
+    let context = INPUT.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|input| input.context.clone())
+    });
+    if let Some(context) = context {
+        context.request_repaint();
+    }
+}
+
 fn forward_key(event: &web_sys::KeyboardEvent, pressed: bool) {
     let modifiers = egui::Modifiers {
         alt: event.alt_key(),
@@ -334,24 +386,10 @@ fn forward_key(event: &web_sys::KeyboardEvent, pressed: bool) {
 
     if let Some(key) = logical_key.or(physical_key) {
         if pressed && modifiers.command {
+            // Paste is delivered separately by the browser's paste event.
             match key {
                 egui::Key::C => push_event(egui::Event::Copy),
                 egui::Key::X => push_event(egui::Event::Cut),
-                egui::Key::V => {
-                    event.prevent_default();
-                    if let Some(clipboard) =
-                        web_sys::window().map(|window| window.navigator().clipboard())
-                    {
-                        let promise = clipboard.read_text();
-                        wasm_bindgen_futures::spawn_local(async move {
-                            if let Ok(value) = wasm_bindgen_futures::JsFuture::from(promise).await {
-                                if let Some(text) = value.as_string() {
-                                    push_event(egui::Event::Paste(text));
-                                }
-                            }
-                        });
-                    }
-                }
                 _ => {}
             }
         }

@@ -4,8 +4,9 @@ use super::{
     EguiViewport, EguiWindowPointerStates, RenderState, RenderStates, UiState, UiStates,
     create_context,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use bevy::clipboard::Clipboard;
 use bevy::{
-    clipboard::Clipboard,
     ecs::message::Messages,
     input::{
         ButtonState,
@@ -88,7 +89,7 @@ pub(super) fn collect_input(
     mut states: ResMut<UiStates>,
     mut render_states: ResMut<RenderStates>,
     mut pointer_states: ResMut<EguiWindowPointerStates>,
-    mut clipboard: ResMut<Clipboard>,
+    #[cfg(not(target_arch = "wasm32"))] mut clipboard: ResMut<Clipboard>,
     windows: Query<(Entity, &Window, Option<&EguiViewport>)>,
     #[cfg(target_os = "windows")] layered_targets: Query<
         &super::transparent_viewport::LayeredTarget,
@@ -202,7 +203,6 @@ pub(super) fn collect_input(
                 viewport_id: *viewport_id,
                 ui: callback.clone(),
                 events: Vec::new(),
-                pending_clipboard_read: None,
                 files: Default::default(),
                 cursor: None,
                 cursor_icon: egui::CursorIcon::Default,
@@ -237,9 +237,6 @@ pub(super) fn collect_input(
             state.cursor = cursor.map(|p| egui::pos2(p.x, p.y));
             state.last_mouse_cursor = state.cursor.or(state.last_mouse_cursor);
         }
-        if let Some(read) = state.pending_clipboard_read.take() {
-            append_clipboard_read(state, read);
-        }
         let render_state = render_states.0.entry(*entity).or_insert_with(|| {
             let context = state.context.clone();
             RenderState {
@@ -258,7 +255,7 @@ pub(super) fn collect_input(
     if let Some(primary) = primary
         && let Some(state) = states.windows.get_mut(&primary)
     {
-        state.events.extend(web_input::take_events());
+        state.events.extend(web_input::take_events(&state.context));
     }
 
     let modifiers = egui::Modifiers {
@@ -484,7 +481,15 @@ pub(super) fn collect_input(
                 match key {
                     egui::Key::C => ui.events.push(egui::Event::Copy),
                     egui::Key::X => ui.events.push(egui::Event::Cut),
-                    egui::Key::V => append_clipboard_read(ui, clipboard.fetch_text()),
+                    egui::Key::V => {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        ui.events
+                            .extend(super::platform_output::paste(&mut clipboard));
+                        #[cfg(target_arch = "wasm32")]
+                        if Some(event.window) == primary {
+                            web_input::request_paste();
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -496,14 +501,6 @@ pub(super) fn collect_input(
                 modifiers,
             });
         }
-    }
-}
-
-fn append_clipboard_read(ui: &mut UiState, mut read: bevy::clipboard::ClipboardRead) {
-    match read.poll_result() {
-        Some(Ok(text)) => ui.events.push(egui::Event::Paste(text)),
-        Some(Err(_)) => {}
-        None => ui.pending_clipboard_read = Some(read),
     }
 }
 

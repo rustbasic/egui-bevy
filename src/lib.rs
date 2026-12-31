@@ -42,6 +42,7 @@ mod image_target;
 mod input;
 mod keyboard;
 pub use keyboard::EguiWindowKeyboardInputs;
+mod platform_output;
 mod pointer;
 pub use pointer::{EguiImagePointerInput, EguiWindowPointerInput, EguiWindowPointerInputs};
 #[cfg(not(target_arch = "wasm32"))]
@@ -64,6 +65,8 @@ pub use viewport_chrome::show_switchable_viewport;
 #[cfg(target_arch = "wasm32")]
 mod web_canvas_glyphs;
 #[cfg(target_arch = "wasm32")]
+mod web_clipboard;
+#[cfg(target_arch = "wasm32")]
 mod web_input;
 #[cfg(target_arch = "wasm32")]
 mod web_renderer;
@@ -71,6 +74,8 @@ mod web_renderer;
 mod web_repaint;
 #[cfg(target_arch = "wasm32")]
 pub use web_renderer::{WebRenderBackend, web_render_plugin};
+#[cfg(not(target_arch = "wasm32"))]
+mod window_close;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 mod window_persistence;
 #[cfg(target_os = "windows")]
@@ -578,7 +583,6 @@ struct UiState {
     viewport_id: egui::ViewportId,
     ui: Arc<UiCallback>,
     events: Vec<egui::Event>,
-    pending_clipboard_read: Option<bevy::clipboard::ClipboardRead>,
     files: file_input::FileInput,
     cursor: Option<egui::Pos2>,
     cursor_icon: egui::CursorIcon,
@@ -772,6 +776,8 @@ impl Plugin for EguiBevyPlugin {
         app.add_message::<bevy::window::WindowThemeChanged>();
         #[cfg(not(target_arch = "wasm32"))]
         app.add_message::<bevy::window::FileDragAndDrop>();
+        #[cfg(not(target_arch = "wasm32"))]
+        window_close::install(app);
         app.add_systems(
             PreUpdate,
             input::block_pre_update_input.after(bevy::input::InputSystems),
