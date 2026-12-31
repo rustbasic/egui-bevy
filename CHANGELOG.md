@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.7]
+
+- Enable automatic egui UI state restoration with `EguiBevyPlugin::with_persistence(app_id)`. Restore the saved theme, window layout, and persistent widget state before the first UI frame.
+- Restore the primary native window and library-created Deferred Viewports at their saved windowed size. Restore their positions where the window system supports it and keep them within an available monitor.
+- Save the latest UI state before browser teardown on WASM. The [multi-viewport example](examples/multi-viewport) restores a window's collapsed state after an immediate reload, along with the theme and egui window layout.
+
 ## [0.6.6]
 
 - Forward file hover and drop events to egui's `RawInput` for the receiving desktop window or the primary browser canvas. Apps can read dropped files on demand with `bytes()` on desktop or `bytes_async()` on WASM.
@@ -152,6 +158,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.6.7]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.7
 [0.6.6]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.6
 [0.6.5]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.5
 [0.6.4]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.4

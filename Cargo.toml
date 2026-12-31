@@ -1,6 +1,6 @@
 [package]
 name = "egui-bevy"
-version = "0.6.6"
+version = "0.6.7"
 edition = "2024"
 description = "Integration between egui and Bevy"
 repository = "https://github.com/rustbasic/egui-bevy"
@@ -26,10 +26,10 @@ world-asset-validation = ["bevy/bevy_world_serialization"]
 [dependencies]
 bevy = { version = "0.20.0", default-features = false, features = ["std", "bevy_log", "bevy_render", "bevy_core_pipeline", "bevy_window", "keyboard", "mouse", "system_clipboard"] }
 bevy_winit = { version = "0.20.0", default-features = false, optional = true }
-egui = { version = "0.38.1", features = ["default_fonts"] }
+egui = { version = "0.38.1", features = ["default_fonts", "persistence"] }
 egui-wgpu = { version = "0.38.1", default-features = false }
 ron = { version = "0.12.3", default-features = false }
-serde = { version = "1", default-features = false }
+serde = { version = "1", default-features = false, features = ["derive"] }
 wgpu = { version = "30", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
