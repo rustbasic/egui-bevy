@@ -8,7 +8,6 @@ use egui_bevy::{EguiBevyPlugin, EguiBevySet, EguiPointerState};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-#[path = "../../common/scene_material.rs"]
 mod scene_material;
 use scene_material::SceneMaterial;
 

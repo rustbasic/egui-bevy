@@ -9,6 +9,15 @@ documentation = "https://docs.rs/egui-bevy"
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 
+[workspace]
+members = [
+    "examples/multi-viewport",
+    "examples/wasm-3d-overlay",
+    "examples/windows-overlay",
+]
+default-members = ["."]
+resolver = "3"
+
 [lib]
 name = "egui_bevy"
 path = "src/lib.rs"

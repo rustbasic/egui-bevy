@@ -22,7 +22,7 @@ jobs:
         run: cargo install trunk --version 0.22.2 --locked
       - name: Build the WebAssembly preview
         working-directory: examples/wasm-3d-overlay
-        run: trunk build --release --dist ../../preview-site --public-url ./
+        run: trunk build --locked --release --dist ../../preview-site --public-url ./
       - name: Record preview metadata
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
