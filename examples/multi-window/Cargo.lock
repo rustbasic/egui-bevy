@@ -2524,7 +2524,7 @@ dependencies = [
 
 [[package]]
 name = "egui-bevy"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "bevy",
  "bevy_winit",

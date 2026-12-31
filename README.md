@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.6.0–0.6.6 | 0.38.1 | ^0.20.0 |
+| 0.6.0–0.6.7 | 0.38.1 | ^0.20.0 |
 | 0.5.0–0.5.21 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
@@ -28,7 +28,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 Starting with 0.6.0, the default Cargo features include native update modes and checked world asset spawning.
 
 ```toml
-egui-bevy = "0.6.6"
+egui-bevy = "0.6.7"
 ```
 
 To select either integration individually, set `default-features = false` and enable `winit` or `world-asset-validation` as needed.
@@ -187,9 +187,9 @@ Call `ctx.request_screenshot(callback)` to capture the current viewport with the
 
 ### App data storage
 
-Use `EguiBevyPlugin::new(draw_ui).with_persistence("my-app")` to restore the primary egui context's memory before the first UI frame. This includes the chosen theme, egui window layout, and widget state marked persistent by egui. With shared viewports, the shared context is saved. Keep widget and viewport IDs stable across runs so egui can find their saved state.
+Use `EguiBevyPlugin::new(draw_ui).with_persistence("my-app")` to save and restore UI state automatically under your app ID. Before the first UI frame, the plugin restores the theme, egui window positions and collapsed states, and other persistent widget state from the primary egui context. This includes any viewports that share that context. Keep widget and viewport IDs stable across runs so egui can find their saved state.
 
-The plugin saves the UI state periodically, on normal app exit, and when a browser page is left or reloaded. The [multi-viewport example](examples/multi-viewport) demonstrates theme and UI layout restoration.
+The plugin saves the UI state periodically and on normal app exit. On WASM, it also saves to `localStorage` when the page is hidden or left so changes such as collapsing an egui window survive an immediate reload. Try this in the [multi-viewport example](examples/multi-viewport).
 
 With the default `winit` feature on desktop, the plugin also restores the primary window and library-created Deferred Viewports when they open. It remembers their normal windowed size and, where the window system reports position, keeps them within an available monitor. Minimized windows reopen at their last normal size.
 
