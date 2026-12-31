@@ -25,6 +25,7 @@ fn main() {
 
 fn create_egui_plugin(state: Arc<OverlayState>) -> EguiBevyPlugin {
     EguiBevyPlugin::new(move |context| {
+        context.set_theme(egui::Theme::Dark);
         egui::Window::new("egui overlay")
             .default_pos(egui::pos2(24.0, 24.0))
             .show(context, |ui| {

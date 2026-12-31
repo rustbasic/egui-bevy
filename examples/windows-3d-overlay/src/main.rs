@@ -58,6 +58,7 @@ fn main() {
 
 fn create_egui_plugin(state: Arc<OverlayState>) -> EguiBevyPlugin {
     EguiBevyPlugin::new(move |context| {
+        context.set_theme(egui::Theme::Dark);
         egui::Window::new("3D scene controls")
             .default_pos(egui::pos2(24.0, 24.0))
             .show(context, |ui| {

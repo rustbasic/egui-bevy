@@ -120,6 +120,7 @@ fn run_app(renderer: RenderPlugin) {
         .insert_resource(DemoState(state.clone()))
         .insert_resource(TouchOrbitState::default())
         .add_plugins(EguiBevyPlugin::new(move |ctx| {
+            ctx.set_theme(egui::Theme::Dark);
             egui::Window::new("3D scene controls")
                 .default_pos(egui::pos2(20.0, 20.0))
                 .show(ctx, |ui| {
