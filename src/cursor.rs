@@ -177,9 +177,7 @@ mod tests {
                     ui::run_ui,
                     |renders: Res<RenderStates>| {
                         for render in renders.0.values() {
-                            if let Some(packet) = render.pending_frame.lock().unwrap().take() {
-                                packet.output.drop_without_applying_deltas();
-                            }
+                            drop(render.pending_frame.lock().unwrap().take());
                         }
                     },
                 )

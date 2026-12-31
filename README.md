@@ -187,14 +187,20 @@ Call `ctx.request_screenshot(callback)` to capture the current viewport with the
 
 ### App data storage
 
-Use `EguiBevyPlugin::new(draw_ui).with_persistence("my-app")` to enable `EzStorage` for a stable app ID. Read it as `Res<EzStorage>` in Bevy systems or call `EzStorage::from_context(ctx)` inside an egui callback. Store app settings and other Serde values under keys you choose.
+Use `EguiBevyPlugin::new(draw_ui).with_persistence("my-app")` to restore the primary egui context's memory before the first UI frame. This includes the chosen theme, egui window layout, and widget state marked persistent by egui. With shared viewports, the shared context is saved. Keep widget and viewport IDs stable across runs so egui can find their saved state.
+
+The plugin saves the UI state periodically, on normal app exit, and when a browser page is left or reloaded. The [multi-viewport example](examples/multi-viewport) demonstrates theme and UI layout restoration.
+
+With the default `winit` feature on desktop, the plugin also restores the primary window and library-created Deferred Viewports when they open. It remembers their normal windowed size and, where the window system reports position, keeps them within an available monitor. Minimized windows reopen at their last normal size.
+
+Store app settings and other Serde values under keys you choose with `EzStorage`. Read it as `Res<EzStorage>` in Bevy systems or call `EzStorage::from_context(ctx)` inside an egui callback.
 
 ```rust,ignore
 let saved_theme = storage.load::<String>("theme")?;
 storage.save_async("theme", "dark")?;
 ```
 
-A missing key returns `Ok(None)`. On desktop, a worker serializes owned values and writes RON files in submission order. Use `flush()` to wait for saves and check write errors. egui-bevy flushes pending writes on normal app exit. In a browser, the same API uses `localStorage` scoped to the app ID and writes synchronously. The [multi-viewport example](examples/multi-viewport) saves the selected theme and restores it on restart.
+A missing key returns `Ok(None)`. On desktop, a worker serializes owned values and writes RON files in submission order. Use `flush()` to wait for saves and check write errors. egui-bevy flushes pending writes on normal app exit. In a browser, the same API uses `localStorage` scoped to the app ID and writes synchronously.
 
 ### Checked world asset spawning
 

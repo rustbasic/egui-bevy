@@ -124,32 +124,17 @@ fn show_root_viewport(
     image_target_open: &mut [bool; 3],
     #[cfg(not(target_arch = "wasm32"))] update_controls: &update_controls::UpdateControls,
 ) {
-    let storage = EzStorage::from_context(ctx);
-    restore_theme(ctx, storage.as_ref());
+    initialize_theme(ctx);
     egui::Window::new("Root Viewport").show(ctx, |ui| {
         egui::ScrollArea::both()
             .id_salt("root-viewport-controls")
             .show(ui, |ui| {
                 #[cfg(not(target_arch = "wasm32"))]
                 update_controls.show(ui);
-                let previous_theme = ctx.options(|options| options.theme_preference);
                 ui.horizontal(|ui| {
                     ui.label("Theme");
                     egui::widgets::global_theme_preference_buttons(ui);
                 });
-                let theme = ctx.options(|options| options.theme_preference);
-                if let Some(storage) = &storage
-                    && theme != previous_theme
-                {
-                    let value = match theme {
-                        egui::ThemePreference::Dark => "dark",
-                        egui::ThemePreference::Light => "light",
-                        egui::ThemePreference::System => "system",
-                    };
-                    if let Err(error) = storage.save_async("theme", value) {
-                        warn!("Could not save the theme preference: {error}");
-                    }
-                }
                 ui.separator();
                 show_viewport_contents(
                     ui,
@@ -228,10 +213,10 @@ fn show_root_viewport(
     });
 }
 
-fn restore_theme(ctx: &egui::Context, storage: Option<&EzStorage>) {
+fn initialize_theme(ctx: &egui::Context) {
     let loaded = ctx.data_mut(|data| {
         std::mem::replace(
-            data.get_temp_mut_or_default::<bool>(egui::Id::unique("theme-preference-loaded")),
+            data.get_persisted_mut_or_default::<bool>(egui::Id::unique("theme-initialized")),
             true,
         )
     });
@@ -239,7 +224,10 @@ fn restore_theme(ctx: &egui::Context, storage: Option<&EzStorage>) {
         return;
     }
     ctx.set_theme(egui::Theme::Dark);
-    let Some(storage) = storage else { return };
+    let Some(storage) = EzStorage::from_context(ctx) else {
+        return;
+    };
+    // Keep theme choices saved by earlier versions of this example.
     match storage.load::<String>("theme") {
         Ok(Some(preference)) => match preference.as_str() {
             "dark" => ctx.set_theme(egui::ThemePreference::Dark),

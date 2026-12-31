@@ -52,6 +52,7 @@ pub use render_log::{gl_shadow_view_log_layer, render_log_layer};
 #[cfg(not(target_arch = "wasm32"))]
 mod transparent_viewport;
 mod ui;
+mod ui_persistence;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 mod update_mode;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
@@ -70,6 +71,8 @@ mod web_renderer;
 mod web_repaint;
 #[cfg(target_arch = "wasm32")]
 pub use web_renderer::{WebRenderBackend, web_render_plugin};
+#[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+mod window_persistence;
 #[cfg(target_os = "windows")]
 mod windows_gl;
 #[cfg(feature = "world-asset-validation")]
@@ -366,9 +369,10 @@ impl EguiBevyPlugin {
         self
     }
 
-    /// Provides [`EzStorage`] for app data under a stable application ID.
+    /// Saves and restores egui UI state under a stable application ID.
     ///
-    /// Access it as a Bevy resource or call [`EzStorage::from_context`] in an egui callback.
+    /// Access [`EzStorage`] as a Bevy resource or call [`EzStorage::from_context`] in an egui
+    /// callback to save additional app data.
     pub fn with_persistence(mut self, app_id: impl Into<String>) -> Self {
         self.persistence_app_id = Some(app_id.into());
         self
@@ -597,11 +601,18 @@ struct FramePacket {
 }
 
 impl FramePacket {
-    fn append(&mut self, newer: Self) {
+    fn append(&mut self, mut newer: Self) {
         // Keep incremental managed texture deltas, with the latest shapes and image requests.
-        self.output.append(newer.output);
+        self.output.append(std::mem::take(&mut newer.output));
         self.pixels_per_point = newer.pixels_per_point;
-        self.requested_images = newer.requested_images;
+        self.requested_images = std::mem::take(&mut newer.requested_images);
+    }
+}
+
+impl Drop for FramePacket {
+    fn drop(&mut self) {
+        // A closed or hidden viewport can be dropped before its final frame is rendered.
+        self.output.textures_delta.clear();
     }
 }
 
@@ -698,6 +709,13 @@ impl Plugin for EguiBevyPlugin {
             .persistence_app_id
             .as_deref()
             .and_then(|app_id| ez_storage::install(app, app_id));
+        if storage.is_some() {
+            ui_persistence::install(app);
+        }
+        #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
+        if let Some(storage) = &storage {
+            window_persistence::install(app, storage);
+        }
         app.insert_resource(RenderErrorHandler(recover_device_lost));
         app.init_resource::<Clipboard>()
             .insert_resource(EguiPointerState::default())

@@ -190,6 +190,13 @@ pub(super) fn run_ui(
     >,
     #[cfg(target_os = "windows")] camera_targets: Query<&RenderTarget, With<Camera>>,
     primary_window: Query<Entity, With<PrimaryWindow>>,
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))] window_layouts: Option<
+        Res<super::window_persistence::WindowLayouts>,
+    >,
+    #[cfg(all(feature = "winit", not(target_arch = "wasm32")))] monitors: Query<(
+        &bevy::window::Monitor,
+        Has<bevy::window::PrimaryMonitor>,
+    )>,
 ) {
     states.frame_time.update();
     let frame_time = states.frame_time.elapsed_secs_f64();
@@ -455,6 +462,10 @@ pub(super) fn run_ui(
             }
             if let Some(visible) = viewport.builder.visible {
                 window.visible = visible;
+            }
+            #[cfg(feature = "winit")]
+            if let Some(layouts) = &window_layouts {
+                layouts.restore(viewport_id, &mut window, &monitors, false);
             }
             let transparent = viewport.builder.transparent == Some(true);
             let mut cursor = bevy::window::CursorOptions::default();
@@ -1051,9 +1062,7 @@ mod tests {
         let check = |app: &mut App, expected| {
             app.update();
             for render in app.world().resource::<RenderStates>().0.values() {
-                if let Some(packet) = render.pending_frame.lock().unwrap().take() {
-                    packet.output.drop_without_applying_deltas();
-                }
+                drop(render.pending_frame.lock().unwrap().take());
             }
             let observed = observed.lock().unwrap();
             assert_eq!(observed.get(&egui::ViewportId::ROOT), Some(&expected));

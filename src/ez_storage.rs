@@ -39,12 +39,16 @@ impl EzStorage {
     /// Reads and deserializes the stored value, returning `Ok(None)` for a missing key.
     /// On desktop, this read is ordered after earlier saves submitted through this storage handle.
     pub fn load<T: DeserializeOwned>(&self, key: &str) -> io::Result<Option<T>> {
-        let key = storage_component(key)?;
+        self.load_value(&storage_component(key)?)
+    }
+
+    // Internal state keys live alongside app data. App keys always have an "s-" prefix.
+    pub(super) fn load_value<T: DeserializeOwned>(&self, key: &str) -> io::Result<Option<T>> {
         #[cfg(not(target_arch = "wasm32"))]
-        let text = self.files.read(key)?;
+        let text = self.files.read(key.to_owned())?;
         #[cfg(target_arch = "wasm32")]
         let text = local_storage()?
-            .get_item(&self.web_key(&key))
+            .get_item(&self.web_key(key))
             .map_err(js_error)?;
 
         text.map(|text| {
@@ -59,10 +63,17 @@ impl EzStorage {
     /// submission order. Use [`Self::flush`] to wait for completion and check write errors.
     /// In a browser, this writes to `localStorage` synchronously and returns any error directly.
     pub fn save_async<T: Serialize + Send + 'static>(&self, key: &str, value: T) -> io::Result<()> {
-        let key = storage_component(key)?;
+        self.save_value(&storage_component(key)?, value)
+    }
+
+    pub(super) fn save_value<T: Serialize + Send + 'static>(
+        &self,
+        key: &str,
+        value: T,
+    ) -> io::Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.files.save(key, move || {
+            self.files.save(key.to_owned(), move || {
                 ron::to_string(&value).map_err(io::Error::other)
             })
         }
@@ -70,7 +81,7 @@ impl EzStorage {
         {
             let text = ron::to_string(&value).map_err(io::Error::other)?;
             local_storage()?
-                .set_item(&self.web_key(&key), &text)
+                .set_item(&self.web_key(key), &text)
                 .map_err(js_error)
         }
     }
@@ -116,7 +127,7 @@ pub(super) fn install(app: &mut App, app_id: &str) -> Option<EzStorage> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn flush_on_exit(storage: Res<EzStorage>, mut exits: MessageReader<AppExit>) {
+pub(super) fn flush_on_exit(storage: Res<EzStorage>, mut exits: MessageReader<AppExit>) {
     if exits.read().next().is_some()
         && let Err(error) = storage.flush()
     {
@@ -226,6 +237,109 @@ mod tests {
                 .contains("invalid value")
         );
         assert_eq!(storage.load::<u8>("count").unwrap(), Some(42));
+    }
+
+    #[test]
+    fn restores_theme_and_window_layout_without_using_app_data_keys() {
+        use crate::ui_persistence::{restore_memory, save_memory};
+
+        let directory = tempfile::tempdir().unwrap();
+        let storage = storage_at(directory.path());
+        let context = egui::Context::default();
+        let window_id = egui::Id::unique("restored-window");
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        context.set_theme(egui::Theme::Light);
+        let output = context.run_pass(input.clone(), |ctx| {
+            egui::Window::new("Layout")
+                .id(window_id)
+                .default_pos(egui::pos2(80.0, 100.0))
+                .show(ctx, |ui| {
+                    ui.label("Persisted window");
+                });
+        });
+        output.drop_without_applying_deltas();
+        let original = context
+            .memory(|memory| memory.area_rect(window_id))
+            .unwrap();
+        storage.save_async("egui-memory", 42).unwrap();
+        save_memory(&context, &storage);
+        storage.flush().unwrap();
+
+        let reopened = storage_at(directory.path());
+        let new_context = egui::Context::default();
+        restore_memory(&new_context, &reopened);
+        assert_eq!(new_context.theme(), egui::Theme::Light);
+        assert!(EzStorage::from_context(&new_context).is_some());
+        assert_eq!(reopened.load::<i32>("egui-memory").unwrap(), Some(42));
+        let output = new_context.run_pass(input, |ctx| {
+            egui::Window::new("Layout")
+                .id(window_id)
+                .default_pos(egui::pos2(30.0, 40.0))
+                .show(ctx, |ui| {
+                    ui.label("Persisted window");
+                });
+        });
+        output.drop_without_applying_deltas();
+        assert_eq!(
+            new_context
+                .memory(|memory| memory.area_rect(window_id))
+                .unwrap()
+                .min,
+            original.min
+        );
+    }
+
+    #[test]
+    fn restores_egui_window_layout_inside_a_deferred_viewport() {
+        use crate::ui_persistence::{restore_memory, save_memory};
+
+        let directory = tempfile::tempdir().unwrap();
+        let storage = storage_at(directory.path());
+        let viewport = egui::ViewportId::from_hash_of("deferred");
+        let window = egui::Id::unique("deferred-window");
+        let mut input = egui::RawInput::default();
+        input.viewports.insert(
+            viewport,
+            egui::ViewportInfo {
+                parent: Some(egui::ViewportId::ROOT),
+                ..Default::default()
+            },
+        );
+        let mut child_input = input.clone();
+        child_input.viewport_id = viewport;
+        let run_frame = |ctx: &egui::Context, position| {
+            ctx.run_pass(input.clone(), |ctx| {
+                ctx.show_viewport_deferred(viewport, egui::ViewportBuilder::default(), |_, _| {});
+            })
+            .drop_without_applying_deltas();
+            ctx.run_pass(child_input.clone(), |ctx| {
+                egui::Window::new("Deferred layout")
+                    .id(window)
+                    .default_pos(position)
+                    .show(ctx, |ui| {
+                        ui.label("Persisted window");
+                    });
+            })
+            .drop_without_applying_deltas();
+            ctx.memory(|memory| memory.area_rect(window)).unwrap().min
+        };
+
+        let context = egui::Context::default();
+        context.set_embed_viewports(false);
+        let original = run_frame(&context, egui::pos2(80.0, 100.0));
+        save_memory(&context, &storage);
+        storage.flush().unwrap();
+
+        let reopened = egui::Context::default();
+        reopened.set_embed_viewports(false);
+        restore_memory(&reopened, &storage_at(directory.path()));
+        assert_eq!(run_frame(&reopened, egui::pos2(30.0, 40.0)), original);
     }
 
     #[test]
