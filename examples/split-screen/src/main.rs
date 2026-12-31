@@ -59,6 +59,7 @@ fn main() {
         .add_plugins(scene_material::plugin)
         .insert_resource(SharedControls(controls.clone()))
         .add_plugins(EguiBevyPlugin::new(move |context| {
+            context.set_theme(egui::Theme::Dark);
             show_ui(context, &controls)
         }))
         .add_systems(Startup, setup)

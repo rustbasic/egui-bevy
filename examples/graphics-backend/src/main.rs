@@ -117,12 +117,16 @@ fn run_app(backend: RenderBackend, #[cfg(not(target_arch = "wasm32"))] use_pbr: 
     let (restart_tx, restart_rx) = mpsc::channel::<RenderBackend>();
     #[cfg(not(target_arch = "wasm32"))]
     let plugin = EguiBevyPlugin::new(move |ctx| {
+        ctx.set_theme(egui::Theme::Dark);
         show_ui(ctx, mapped, automatic, backend, &restart_tx);
     })
     .with_shared_viewports();
 
     #[cfg(target_arch = "wasm32")]
-    let plugin = EguiBevyPlugin::new(move |ctx| show_viewports_ui(ctx, mapped, automatic));
+    let plugin = EguiBevyPlugin::new(move |ctx| {
+        ctx.set_theme(egui::Theme::Dark);
+        show_viewports_ui(ctx, mapped, automatic);
+    });
 
     let render_plugin = render_plugin_with_backend(backend);
     let plugins = egui_bevy::default_plugins()

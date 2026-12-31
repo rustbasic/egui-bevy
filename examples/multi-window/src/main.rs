@@ -43,6 +43,7 @@ fn run_app() {
             ..default()
         }))
         .add_plugins(EguiBevyPlugin::new(move |context| {
+            context.set_theme(egui::Theme::Dark);
             show_ui(context, &ui_text, &ui_counter, &ui_window_index);
         }))
         .add_systems(Startup, setup)

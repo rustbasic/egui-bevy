@@ -125,9 +125,7 @@ fn show_root_viewport(
     #[cfg(not(target_arch = "wasm32"))] update_controls: &update_controls::UpdateControls,
 ) {
     let storage = EzStorage::from_context(ctx);
-    if let Some(storage) = &storage {
-        restore_theme(ctx, storage);
-    }
+    restore_theme(ctx, storage.as_ref());
     egui::Window::new("Root Viewport").show(ctx, |ui| {
         egui::ScrollArea::both()
             .id_salt("root-viewport-controls")
@@ -230,7 +228,7 @@ fn show_root_viewport(
     });
 }
 
-fn restore_theme(ctx: &egui::Context, storage: &EzStorage) {
+fn restore_theme(ctx: &egui::Context, storage: Option<&EzStorage>) {
     let loaded = ctx.data_mut(|data| {
         std::mem::replace(
             data.get_temp_mut_or_default::<bool>(egui::Id::unique("theme-preference-loaded")),
@@ -240,6 +238,8 @@ fn restore_theme(ctx: &egui::Context, storage: &EzStorage) {
     if loaded {
         return;
     }
+    ctx.set_theme(egui::Theme::Dark);
+    let Some(storage) = storage else { return };
     match storage.load::<String>("theme") {
         Ok(Some(preference)) => match preference.as_str() {
             "dark" => ctx.set_theme(egui::ThemePreference::Dark),
