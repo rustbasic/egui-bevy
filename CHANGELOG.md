@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.8]
+
+- Copy images and screenshots with `Context::copy_image()` and receive clipboard images as `egui::Event::PasteImage` on native platforms and WASM. Browser image copying writes PNG data through the Clipboard API.
+- Deliver close button requests from the root window and native Deferred Viewports through `ViewportInfo::close_requested()`. Apps can keep the window open with `ViewportCommand::CancelClose` and close it after confirmation.
+- Open HTTP and HTTPS links from egui widgets in the default browser on desktop. On WASM, `OpenUrl::new_tab` selects the current tab or a new tab.
+- Consolidate the examples into three packages that share a Cargo target directory. The [multi-viewport example](examples/multi-viewport) demonstrates screenshot copying, image pasting, close confirmation, and hyperlinks.
+
 ## [0.6.7]
 
 - Enable automatic egui UI state restoration with `EguiBevyPlugin::with_persistence(app_id)`. Restore the saved theme, window layout, and persistent widget state before the first UI frame.
@@ -158,6 +165,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.6.8]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.8
 [0.6.7]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.7
 [0.6.6]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.6
 [0.6.5]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.5

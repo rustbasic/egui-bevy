@@ -141,11 +141,7 @@ fn finish_output(
         *primary_pointer = pointer;
     }
 
-    for command in &output.platform_output.commands {
-        if let egui::OutputCommand::CopyText(text) = command {
-            let _ = clipboard.set_text(text.clone());
-        }
-    }
+    super::platform_output::handle(clipboard, &output.platform_output.commands);
 
     let Some(render) = render_states.0.get(&entity) else {
         return;
@@ -176,6 +172,9 @@ fn finish_output(
 
 pub(super) fn run_ui(
     #[cfg(not(target_arch = "wasm32"))] mut commands: Commands,
+    #[cfg(not(target_arch = "wasm32"))] mut close_requests: ResMut<
+        super::window_close::CloseRequests,
+    >,
     mut states: ResMut<UiStates>,
     #[cfg(not(target_arch = "wasm32"))] auto_cameras: Query<(Entity, &AutoViewportCamera)>,
     render_states: Res<RenderStates>,
@@ -215,6 +214,8 @@ pub(super) fn run_ui(
                 egui::ViewportInfo {
                     native_pixels_per_point: Some(scale),
                     focused: Some(ui.focused),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    events: close_requests.events(*entity),
                     ..Default::default()
                 },
             );
@@ -244,12 +245,16 @@ pub(super) fn run_ui(
                     })
             });
             #[cfg(not(target_arch = "wasm32"))]
-            super::viewport_commands::queue_viewport_commands(
-                &mut commands,
-                &packet.output.viewport_output,
-                ui.context.zoom_factor(),
-                |id| (id == ui.viewport_id).then_some(*entity),
-            );
+            {
+                let window_for = |id| (id == ui.viewport_id).then_some(*entity);
+                close_requests.record_commands(&packet.output.viewport_output, window_for);
+                super::viewport_commands::queue_viewport_commands(
+                    &mut commands,
+                    &packet.output.viewport_output,
+                    ui.context.zoom_factor(),
+                    window_for,
+                );
+            }
             let pointer = EguiPointerState {
                 pointer_over_egui: ui.context.is_pointer_over_egui(),
                 is_using_pointer: ui.context.egui_is_using_pointer(),
@@ -326,6 +331,8 @@ pub(super) fn run_ui(
         let mut info = egui::ViewportInfo {
             native_pixels_per_point: Some(ui.pixels_per_point.max(f32::EPSILON)),
             focused: Some(ui.focused),
+            #[cfg(not(target_arch = "wasm32"))]
+            events: close_requests.events(*entity),
             ..Default::default()
         };
         if *entity != primary {
@@ -425,24 +432,8 @@ pub(super) fn run_ui(
             {
                 continue;
             }
-            if let Some(window_entity) = states.auto_viewports.get(&viewport_id).copied() {
-                if viewport
-                    .commands
-                    .iter()
-                    .any(|command| matches!(command, egui::ViewportCommand::Close))
-                {
-                    commands.entity(window_entity).despawn();
-                    for (camera, auto_camera) in &auto_cameras {
-                        if auto_camera.0 == window_entity {
-                            commands.entity(camera).despawn();
-                        }
-                    }
-                    states.auto_viewports.remove(&viewport_id);
-                    states.closed_viewports.insert(viewport_id);
-                }
-                continue;
-            }
-            if states.closed_viewports.contains(&viewport_id)
+            if states.auto_viewports.contains_key(&viewport_id)
+                || states.closed_viewports.contains(&viewport_id)
                 || states
                     .windows
                     .values()
@@ -555,6 +546,8 @@ pub(super) fn run_ui(
                 parent: Some(root_id),
                 native_pixels_per_point: Some(ui.pixels_per_point.max(f32::EPSILON)),
                 focused: Some(ui.focused),
+                #[cfg(not(target_arch = "wasm32"))]
+                events: close_requests.events(*entity),
                 ..Default::default()
             },
         );
@@ -632,16 +625,22 @@ pub(super) fn run_ui(
             run_image_texture_frame(&context, &ui.image_texture_ids, ui.pixels_per_point, || {
                 run_egui_pass(&context, input, frame_time, |ctx| {
                     #[cfg(not(target_arch = "wasm32"))]
-                    let title_actions_width = title.map_or(0.0, |title| {
-                        viewport_chrome::show_native_title_bar(
-                            &context,
-                            title,
-                            viewport_id,
-                            title_bar_height,
-                            title_buttons,
-                            native_caption_drag,
-                        )
-                    });
+                    let (title_actions_width, close_requested) =
+                        title.map_or((0.0, false), |title| {
+                            viewport_chrome::show_native_title_bar(
+                                &context,
+                                title,
+                                viewport_id,
+                                title_bar_height,
+                                title_buttons,
+                                native_caption_drag,
+                            )
+                        });
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if close_requested {
+                        close_requests.request_from_title(*entity);
+                        context.request_repaint_of(root_id);
+                    }
                     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "windows")))]
                     let _ = title_actions_width;
                     #[cfg(target_os = "windows")]
@@ -699,12 +698,16 @@ pub(super) fn run_ui(
                 )
             });
             #[cfg(not(target_arch = "wasm32"))]
-            super::viewport_commands::queue_viewport_commands(
-                &mut commands,
-                &packet.output.viewport_output,
-                context.zoom_factor(),
-                |id| viewport_windows.get(&id).copied(),
-            );
+            {
+                let window_for = |id| viewport_windows.get(&id).copied();
+                close_requests.record_commands(&packet.output.viewport_output, window_for);
+                super::viewport_commands::queue_viewport_commands(
+                    &mut commands,
+                    &packet.output.viewport_output,
+                    context.zoom_factor(),
+                    window_for,
+                );
+            }
         }
     }
 
@@ -755,6 +758,7 @@ pub(super) fn run_camera_ui(
     mut cameras: Query<(Entity, &Camera, Option<&RenderTarget>, &mut EguiCameraUi)>,
     mut camera_render_states: ResMut<CameraRenderStates>,
     mut screenshots: ResMut<ScreenshotRequests>,
+    mut clipboard: ResMut<Clipboard>,
     states: Res<UiStates>,
     primary_window: Query<Entity, With<PrimaryWindow>>,
 ) {
@@ -801,6 +805,7 @@ pub(super) fn run_camera_ui(
                 })
             },
         );
+        super::platform_output::handle(&mut clipboard, &packet.output.platform_output.commands);
         if let Some(target) = target {
             screenshots.collect(&packet.output.viewport_output, primary, |id| {
                 (id == egui::ViewportId::ROOT).then(|| target.clone())
@@ -1041,6 +1046,8 @@ mod tests {
                 Update,
                 (crate::input::collect_input, sync_window_themes, run_ui).chain(),
             );
+        #[cfg(not(target_arch = "wasm32"))]
+        app.init_resource::<crate::window_close::CloseRequests>();
         let root = app
             .world_mut()
             .spawn((

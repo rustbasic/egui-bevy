@@ -13,6 +13,10 @@ Expand **Camera preview** in a Deferred Viewport to display its Bevy camera text
 
 In a native Deferred Viewport, expand **Window controls** to change its title or size, minimize or maximize it, or move it to the X and Y coordinates in egui points. Use **Restore Deferred Viewport** in the Root Viewport to bring back a minimized window. The controls also let you restore a maximized window or request focus for the Root Viewport.
 
+Enable **Confirm before closing a native window** in the Root Viewport, then use the close button on the root or a Deferred Viewport. Choose **Keep open** or **Close viewport** in the confirmation dialog.
+
+Expand **Clipboard and links** in the Root Viewport. Choose **Capture screenshot** and then **Copy screenshot** when the capture is ready. Paste it into an image editor, or press Ctrl+V or Command+V in the Root Viewport to see the pasted image. The GitHub link opens using egui's standard hyperlink widget.
+
 Select **Open Transparent Preview** in the Root Viewport to show the green cube and its controls against the desktop. The example uses `ViewportBuilder::with_transparent(true)`. On Windows, when the window surface offers no alpha compositing, the library presents the same view in a layered window.
 
 ## Run natively

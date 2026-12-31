@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.6.0–0.6.7 | 0.38.1 | ^0.20.0 |
+| 0.6.0–0.6.8 | 0.38.1 | ^0.20.0 |
 | 0.5.0–0.5.21 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
@@ -28,7 +28,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 Starting with 0.6.0, the default Cargo features include native update modes and checked world asset spawning.
 
 ```toml
-egui-bevy = "0.6.7"
+egui-bevy = "0.6.8"
 ```
 
 To select either integration individually, set `default-features = false` and enable `winit` or `world-asset-validation` as needed.
@@ -126,6 +126,8 @@ The primary window is the root viewport. Existing secondary Bevy windows are ass
 
 Use `show_viewport_deferred_with_mode` with `ViewportDisplayMode::Embedded` to display a viewport inside its parent. Native windows handle egui's `ViewportCommand::Title`, `Decorations`, `Resizable`, `InnerSize`, `OuterPosition`, `Minimized`, `Maximized`, and `Focus`, subject to window manager support. Use `ctx.send_viewport_cmd()` for the current window or `ctx.send_viewport_cmd_to()` with a viewport ID to address another window. Pass `false` to `Minimized` or `Maximized` to restore that state. `OuterPosition` uses egui points in desktop space.
 
+In the root or a native Deferred Viewport, check `ctx.input(|input| input.viewport().close_requested())` to respond to the window's close button. Send `egui::ViewportCommand::CancelClose` during that UI pass to keep the window open. After the user confirms, send `egui::ViewportCommand::Close` from the same viewport.
+
 Use `show_switchable_viewport()` for a library-managed title bar in both Embedded and Deferred modes. Pass the viewport's `mode`, `open` state, and a per-viewport flag for the mode switch. `ViewportBuilder::with_close_button(bool)` controls the close button independently. The mode switch sits immediately to the left of the close button or at the right edge when the close button is hidden.
 
 In Embedded mode, use the arrow at the left of the title bar to hide the body or restore the window to its previous size. In Deferred mode, the minimize button sits before the mode switch and close buttons. Use `ViewportBuilder::with_minimize_button(false)` to hide the collapse or minimize button. In `multi-viewport`, the entire Root Viewport menu scrolls horizontally and vertically. Use **Restore Transparent Preview** in that menu to restore the minimized window.
@@ -155,7 +157,7 @@ To make a camera image interactive, allocate its rectangle with `egui::Sense::dr
 Run these commands from the repository root. All three examples share the workspace's `Cargo.lock` and `target/` directory.
 
 - `cargo run -p egui-bevy-windows-overlay` draws egui on a simple 2D Bevy scene. [2D overlay example](examples/windows-overlay)
-- `cargo run -p multi-viewport` shows mapped and automatic Deferred Viewports, interactive Image targets, transparency, and UI state restoration. The root menu also selects the native graphics backend. [Multi-viewport example](examples/multi-viewport)
+- `cargo run -p multi-viewport` shows mapped and automatic Deferred Viewports, interactive Image targets, transparency, and UI state restoration. Its root menu lets you select the native graphics backend, try a window close confirmation, copy screenshots, paste images, and open a link. [Multi-viewport example](examples/multi-viewport)
 - `cargo run -p egui-bevy-wasm-3d-overlay` draws egui on a 3D scene on desktop. For the browser version, run `trunk serve` from the example directory and use `?renderer=webgl2` to try WebGL2 first. [3D overlay example](examples/wasm-3d-overlay)
 
 To use independent egui contexts in two native Bevy windows, install `EguiBevyPlugin::new(draw_ui)` and give each window a camera. In a startup system, the default camera targets the primary window.
@@ -200,6 +202,12 @@ Inspect `input.raw.hovered_files` and `input.raw.dropped_files` in `ui.input()` 
 ### Screenshots
 
 Call `ctx.request_screenshot(callback)` to capture the current viewport with the Bevy scene and egui composited together. The callback receives an `Arc<egui::ColorImage>` when the capture is ready. Embedded viewports capture their containing window. An `EguiCameraUi` captures its camera's render target.
+
+### Clipboard images and links
+
+Pass an `egui::ColorImage` to `ctx.copy_image()` to copy it to the system clipboard. To accept an image pasted with Ctrl+V or Command+V, read `egui::Event::PasteImage` from `input.events`. WASM image copy uses PNG and requires a secure context and browser clipboard permission. Call `copy_image()` from a user action such as a button click. If you capture a screenshot asynchronously, offer the copy button once the image is ready.
+
+Use `ui.hyperlink()` or `ui.hyperlink_to()` to open an HTTP or HTTPS link in the default browser on native platforms. On WASM, `egui::OpenUrl::new_tab` controls whether it opens in a new tab or the current tab. Use `egui::Hyperlink::from_label_and_url(label, url).open_in_new_tab(true)` to open a link in a new tab from a widget.
 
 ### App data storage
 
