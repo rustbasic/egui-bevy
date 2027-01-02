@@ -210,6 +210,10 @@ pub(super) fn run_ui(
             ..
         } = &mut *states;
         for (entity, ui) in window_states {
+            #[cfg(target_arch = "wasm32")]
+            if Some(*entity) == primary {
+                super::window_layout::update_orientation(&ui.context, ui.size_in_pixels);
+            }
             let mut viewports = egui::ViewportIdMap::default();
             let scale = ui.pixels_per_point.max(f32::EPSILON);
             viewports.insert(
@@ -322,6 +326,8 @@ pub(super) fn run_ui(
         return;
     };
     let context = root_ui.context.clone();
+    #[cfg(target_arch = "wasm32")]
+    super::window_layout::update_orientation(&context, root_ui.size_in_pixels);
     #[cfg(not(target_arch = "wasm32"))]
     viewport_chrome::begin_frame(&context, &states.closed_viewports);
     let root_texture_ids = root_ui.image_texture_ids.clone();

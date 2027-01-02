@@ -50,4 +50,6 @@ rustup target add wasm32-unknown-unknown
 trunk serve
 ```
 
+On a touch-enabled mobile browser, move and resize the Root Viewport menu or an Embedded Viewport, then rotate the device. Arrange the windows in the other orientation and rotate back to restore the first layout. Both layouts use the example's existing persistence setting and survive a reload.
+
 Open the URL printed by Trunk. The browser must support WebGPU.

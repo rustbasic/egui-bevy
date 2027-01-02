@@ -4,7 +4,7 @@ use std::{
 };
 
 use wasm_bindgen::{JsCast, closure::Closure};
-use web_sys::{Document, Event, HtmlCanvasElement, HtmlInputElement};
+use web_sys::{Document, Event, EventTarget, HtmlCanvasElement, HtmlInputElement};
 
 thread_local! {
     static INPUT: RefCell<Option<WebInput>> = const { RefCell::new(None) };
@@ -30,7 +30,10 @@ pub(crate) fn install() {
             return;
         }
 
-        let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let Some(document) = window.document() else {
             return;
         };
         let Ok(element) = document.create_element("input") else {
@@ -70,6 +73,12 @@ pub(crate) fn install() {
         let preedit_text = Rc::new(RefCell::new(String::new()));
         let last_text = Rc::new(RefCell::new(String::new()));
         let mut listeners = Vec::new();
+
+        if let Some(orientation) = super::window_layout::orientation_target(&window) {
+            add_listener(&orientation, "change", &mut listeners, |_| repaint());
+        } else {
+            add_listener(&window, "orientationchange", &mut listeners, |_| repaint());
+        }
 
         {
             let composing = composing.clone();
@@ -338,13 +347,13 @@ fn longest_common_prefix_length(left: &str, right: &str) -> usize {
 }
 
 fn add_listener(
-    input: &HtmlInputElement,
+    target: &EventTarget,
     name: &str,
     listeners: &mut Vec<Closure<dyn FnMut(Event)>>,
     handler: impl FnMut(Event) + 'static,
 ) {
     let callback = Closure::wrap(Box::new(handler) as Box<dyn FnMut(Event)>);
-    if input
+    if target
         .add_event_listener_with_callback(name, callback.as_ref().unchecked_ref())
         .is_ok()
     {
@@ -362,6 +371,10 @@ pub(super) fn request_paste() {
 
 fn deliver_paste(event: egui::Event) {
     push_event(event);
+    repaint();
+}
+
+fn repaint() {
     let context = INPUT.with(|slot| {
         slot.borrow()
             .as_ref()

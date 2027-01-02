@@ -3,6 +3,7 @@
 ## [0.6.9]
 
 - Hide egui tooltips, including those from the root UI behind the window, while resizing an Embedded Viewport or `egui::Window` with a mouse or touch. Tooltips resume normally when resizing ends.
+- Remember separate portrait and landscape positions and sizes on mobile WASM for Embedded Viewports and windows drawn with `egui_bevy::show_window()`. Restore the matching layout on the first frame at the rotated canvas size. Use `.with_persistence()` to keep both layouts across reloads.
 
 ## [0.6.8]
 

@@ -4,7 +4,7 @@ use egui_bevy::show_switchable_viewport;
 use egui_bevy::{
     EguiBevyPlugin, EguiBevySet, EguiImagePointerInput, EguiViewport, EguiWindowKeyboardInputs,
     EguiWindowPointerInputs, EzStorage, ViewportDisplayMode, render_plugin_with_backend,
-    request_image_texture, show_viewport_deferred_with_mode, show_window_in_ui,
+    request_image_texture, show_viewport_deferred_with_mode, show_window, show_window_in_ui,
 };
 use std::sync::{Arc, Mutex};
 
@@ -119,7 +119,10 @@ fn show_root_viewport(
     #[cfg(not(target_arch = "wasm32"))] controls: &native_controls::NativeControls,
 ) {
     initialize_theme(ctx);
-    egui::Window::new("Root Viewport").show(ctx, |ui| {
+    let title = "Root Viewport";
+    // Match egui's default ID so existing saved state still belongs to this window.
+    let root_window_id = egui::Id::unique(Some(title));
+    show_window(ctx, root_window_id, egui::Window::new(title), |ui| {
         egui::ScrollArea::both()
             .id_salt("root-viewport-controls")
             .show(ui, |ui| {
