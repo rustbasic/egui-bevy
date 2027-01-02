@@ -20,7 +20,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 | egui-bevy | [egui](https://github.com/emilk/egui) | [Bevy](https://github.com/bevyengine/bevy) |
 | --- | --- | --- |
-| 0.6.0–0.6.8 | 0.38.1 | ^0.20.0 |
+| 0.6.0–0.6.9 | 0.38.1 | ^0.20.0 |
 | 0.5.0–0.5.21 | 0.38.1 | ^0.20.0 |
 | 0.4.0–0.4.3 | 0.38.0 | ^0.20.0 or later |
 | 0.3.2 and earlier | 0.37.0 | ^0.20.0 or later |
@@ -28,7 +28,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes.
 Starting with 0.6.0, the default Cargo features include native update modes and checked world asset spawning.
 
 ```toml
-egui-bevy = "0.6.8"
+egui-bevy = "0.6.9"
 ```
 
 To select either integration individually, set `default-features = false` and enable `winit` or `world-asset-validation` as needed.
@@ -133,6 +133,8 @@ Use `show_switchable_viewport()` for a library-managed title bar in both Embedde
 In Embedded mode, use the arrow at the left of the title bar to hide the body or restore the window to its previous size. In Deferred mode, the minimize button sits before the mode switch and close buttons. Use `ViewportBuilder::with_minimize_button(false)` to hide the collapse or minimize button. In `multi-viewport`, the entire Root Viewport menu scrolls horizontally and vertically. Use **Restore Transparent Preview** in that menu to restore the minimized window.
 
 `ViewportBuilder::with_resizable(bool)` controls resizing in both modes. Library-managed Deferred windows have a thin outline. On Windows and Linux, a two-line corner grip appears when resizing is enabled. Try the switch, close, and resize controls in **Automatic Preview** in the [multi-viewport example](examples/multi-viewport).
+
+While you drag a resize handle on an Embedded Viewport or `egui::Window` with a mouse or touch, egui-bevy hides tooltips. Tooltips resume normally when you release the handle.
 
 Use `show_window_in_ui()` to place a floating egui window inside an Embedded Viewport. Pressing the inner window brings the entire viewport to the front of the root window stack.
 

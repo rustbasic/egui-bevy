@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.6.9]
+
+- Hide egui tooltips, including those from the root UI behind the window, while resizing an Embedded Viewport or `egui::Window` with a mouse or touch. Tooltips resume normally when resizing ends.
+
 ## [0.6.8]
 
 - Copy images and screenshots with `Context::copy_image()` and receive clipboard images as `egui::Event::PasteImage` on native platforms and WASM. Browser image copying writes PNG data through the Clipboard API.
@@ -165,6 +169,7 @@
 - Use `show_window_in_ui()` to keep an egui window inside its parent UI and `request_image_texture()` to display a Bevy image in egui. Existing `image_texture()` calls remain supported.
 - The [multi-viewport example](examples/multi-viewport) shows the same 3D scenes in deferred viewports and Image target embedded viewports. Both views share the scene controls, and camera images preserve sRGB colors.
 
+[0.6.9]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.9
 [0.6.8]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.8
 [0.6.7]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.7
 [0.6.6]: https://github.com/rustbasic/egui-bevy/releases/tag/v0.6.6

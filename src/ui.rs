@@ -1,3 +1,5 @@
+mod resize_tooltips;
+
 #[cfg(not(target_arch = "wasm32"))]
 use super::EguiViewport;
 #[cfg(not(target_arch = "wasm32"))]
@@ -93,6 +95,7 @@ fn run_egui_pass(
         let previous_theme = ctx.theme();
         let was_dark = ctx.global_style().visuals.dark_mode;
         draw(ctx);
+        resize_tooltips::hide_during_window_resize(ctx);
         if ctx.theme() != previous_theme || ctx.global_style().visuals.dark_mode != was_dark {
             // Existing Uis still hold the previous style. Rebuild them with the new palette.
             ctx.request_discard("egui-bevy theme changed");
