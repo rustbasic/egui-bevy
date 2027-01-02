@@ -1,3 +1,5 @@
+mod resize_tooltips;
+
 #[cfg(not(target_arch = "wasm32"))]
 use super::EguiViewport;
 #[cfg(not(target_arch = "wasm32"))]
@@ -93,6 +95,7 @@ fn run_egui_pass(
         let previous_theme = ctx.theme();
         let was_dark = ctx.global_style().visuals.dark_mode;
         draw(ctx);
+        resize_tooltips::hide_during_window_resize(ctx);
         if ctx.theme() != previous_theme || ctx.global_style().visuals.dark_mode != was_dark {
             // Existing Uis still hold the previous style. Rebuild them with the new palette.
             ctx.request_discard("egui-bevy theme changed");
@@ -207,6 +210,10 @@ pub(super) fn run_ui(
             ..
         } = &mut *states;
         for (entity, ui) in window_states {
+            #[cfg(target_arch = "wasm32")]
+            if Some(*entity) == primary {
+                super::window_layout::update_orientation(&ui.context, ui.size_in_pixels);
+            }
             let mut viewports = egui::ViewportIdMap::default();
             let scale = ui.pixels_per_point.max(f32::EPSILON);
             viewports.insert(
@@ -319,6 +326,8 @@ pub(super) fn run_ui(
         return;
     };
     let context = root_ui.context.clone();
+    #[cfg(target_arch = "wasm32")]
+    super::window_layout::update_orientation(&context, root_ui.size_in_pixels);
     #[cfg(not(target_arch = "wasm32"))]
     viewport_chrome::begin_frame(&context, &states.closed_viewports);
     let root_texture_ids = root_ui.image_texture_ids.clone();

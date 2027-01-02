@@ -76,6 +76,7 @@ mod web_repaint;
 pub use web_renderer::{WebRenderBackend, web_render_plugin};
 #[cfg(not(target_arch = "wasm32"))]
 mod window_close;
+mod window_layout;
 #[cfg(all(feature = "winit", not(target_arch = "wasm32")))]
 mod window_persistence;
 #[cfg(target_os = "windows")]
@@ -376,6 +377,8 @@ impl EguiBevyPlugin {
 
     /// Saves and restores egui UI state under a stable application ID.
     ///
+    /// This includes the portrait and landscape layouts of managed windows on mobile browsers.
+    ///
     /// Access [`EzStorage`] as a Bevy resource or call [`EzStorage::from_context`] in an egui
     /// callback to save additional app data.
     pub fn with_persistence(mut self, app_id: impl Into<String>) -> Self {
@@ -476,7 +479,30 @@ pub fn show_viewport_deferred_with_mode(
         let _ = mode;
         context.set_embed_viewports(true);
     }
-    context.show_viewport_deferred(viewport_id, builder, callback);
+    if context.embed_viewports() {
+        show_window(
+            context,
+            egui::Id::unique(viewport_id),
+            egui::Window::from_viewport(viewport_id, builder),
+            |ui| callback(ui, egui::ViewportClass::EmbeddedWindow),
+        );
+    } else {
+        context.show_viewport_deferred(viewport_id, builder, callback);
+    }
+}
+
+/// Shows an egui window with a stable ID for its layout and widgets.
+///
+/// On mobile browsers, the window remembers its position and expanded size in portrait
+/// and landscape. Use [`EguiBevyPlugin::with_persistence`] to restore both layouts on
+/// the next run. The supplied ID replaces the window builder's ID and is shared by both layouts.
+pub fn show_window<R>(
+    context: &egui::Context,
+    id: egui::Id,
+    window: egui::Window<'_>,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> Option<egui::InnerResponse<Option<R>>> {
+    window_layout::show(context, id, window, None, true, add_contents)
 }
 
 /// Shows an egui window inside a rectangle in its parent UI.
@@ -517,11 +543,14 @@ pub fn show_window_in_ui<R>(
     let child_bounds = visible_bounds.translate(-offset);
     let pressed_child = ctx.input(|input| input.pointer.any_pressed())
         && ctx.rect_contains_pointer(child_layer, child_bounds);
-    let response = window
-        .id(id)
-        .order(parent_layer.order)
-        .constrain_to(child_bounds)
-        .show(ctx, add_contents);
+    let response = window_layout::show(
+        ctx,
+        id,
+        window.order(parent_layer.order).constrain_to(child_bounds),
+        Some(child_bounds),
+        true,
+        add_contents,
+    );
     if response.is_some() && pressed_child {
         // Raise the parent so egui moves the whole group above other windows.
         ctx.move_to_top(parent_layer);

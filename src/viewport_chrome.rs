@@ -113,32 +113,39 @@ pub fn show_switchable_viewport(
                     .shadow(egui::epaint::Shadow::NONE),
             );
         }
-        window.show(context, |ui| {
-            if show_title {
-                let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(ui.available_width(), TITLE_BAR_HEIGHT),
-                    egui::Sense::hover(),
-                );
-                if transparent {
-                    ui.painter()
-                        .rect_filled(rect, 0.0, ui.visuals().window_fill().to_opaque());
+        crate::window_layout::show(
+            context,
+            Id::unique(viewport_id),
+            window,
+            None,
+            !collapsed,
+            |ui| {
+                if show_title {
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), TITLE_BAR_HEIGHT),
+                        egui::Sense::hover(),
+                    );
+                    if transparent {
+                        ui.painter()
+                            .rect_filled(rect, 0.0, ui.visuals().window_fill().to_opaque());
+                    }
+                    let title_rect = if let Some(state) = &mut collapse {
+                        paint_collapse_button(ui, rect, state)
+                    } else {
+                        rect
+                    };
+                    paint_title_bar(ui, title_rect, &title, viewport_id, buttons, || {
+                        send_action(context, viewport_id, TitleAction::Close);
+                    });
+                    if !collapsed {
+                        ui.separator();
+                    }
                 }
-                let title_rect = if let Some(state) = &mut collapse {
-                    paint_collapse_button(ui, rect, state)
-                } else {
-                    rect
-                };
-                paint_title_bar(ui, title_rect, &title, viewport_id, buttons, || {
-                    send_action(context, viewport_id, TitleAction::Close);
-                });
                 if !collapsed {
-                    ui.separator();
+                    callback(ui, ViewportClass::EmbeddedWindow);
                 }
-            }
-            if !collapsed {
-                callback(ui, ViewportClass::EmbeddedWindow);
-            }
-        });
+            },
+        );
     } else {
         #[cfg(not(target_arch = "wasm32"))]
         context.data_mut(|data| {
